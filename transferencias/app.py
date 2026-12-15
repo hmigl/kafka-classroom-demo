@@ -1,17 +1,16 @@
 import logging
 import os
 import threading
-import uuid
 from contextlib import asynccontextmanager
 from typing import Literal
 
 from fastapi import BackgroundTasks, FastAPI
-from pydantic import BaseModel, Field, field_validator, model_validator
+from pydantic import BaseModel, Field, model_validator
 
 from common.kafka_io import consumir, criar_processo
 from common.messaging import parse_faixa
 from transferencias.gerador import Gerador
-from transferencias.logica import Transferencias
+from transferencias.logica import Transferencias, novo_id
 
 logging.basicConfig(level=logging.INFO)
 
@@ -55,7 +54,7 @@ class TransferenciaIn(BaseModel):
 
 @app.post("/transferencias", status_code=202)
 def criar(body: TransferenciaIn, tarefas: BackgroundTasks):
-    tid = f"t-{uuid.uuid4().hex[:4]}"
+    tid = novo_id()
     # responde já; os eventos (e os delays) acontecem em segundo plano
     tarefas.add_task(servico.solicitar, tid, body.origem, body.destino, body.valor)
     return {"transferencia_id": tid}
@@ -64,26 +63,23 @@ def criar(body: TransferenciaIn, tarefas: BackgroundTasks):
 class GeradorIn(BaseModel):
     ligado: bool
     intervalo: str = Field("1-3", examples=["1-3"], description="faixa em segundos entre disparos")
-    duracao: float | None = Field(None, gt=0, examples=[60], description="obrigatória ao ligar, em segundos")
+    duracao: float | None = Field(None, examples=[60], description="obrigatória ao ligar, em segundos")
 
-    @field_validator("intervalo")
-    @classmethod
-    def _faixa_valida(cls, v):
+    @model_validator(mode="after")
+    def _parametros_ao_ligar(self):
+        # desligar nunca é recusado: intervalo e duracao só importam ao ligar
+        if not self.ligado:
+            return self
         try:
-            minimo, maximo = parse_faixa(v)
+            minimo, maximo = parse_faixa(self.intervalo)
         except ValueError:
             raise ValueError("use o formato 'min-max', ex.: '1-3'") from None
         if not GERADOR_INTERVALO_MIN <= minimo <= maximo:
             raise ValueError(f"a faixa precisa ter {GERADOR_INTERVALO_MIN:g} <= min <= max")
-        return v
-
-    @model_validator(mode="after")
-    def _duracao_ao_ligar(self):
-        if self.ligado:
-            if self.duracao is None:
-                raise ValueError("'duracao' é obrigatória para ligar o gerador")
-            if self.duracao > GERADOR_DURACAO_MAX:
-                raise ValueError(f"'duracao' acima do máximo de {GERADOR_DURACAO_MAX:g} s")
+        if self.duracao is None:
+            raise ValueError("'duracao' é obrigatória para ligar o gerador")
+        if not 0 < self.duracao <= GERADOR_DURACAO_MAX:
+            raise ValueError(f"'duracao' precisa estar entre 0 e {GERADOR_DURACAO_MAX:g} s")
         return self
 
 

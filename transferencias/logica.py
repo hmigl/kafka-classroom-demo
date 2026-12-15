@@ -1,4 +1,10 @@
 import threading
+import uuid
+
+
+def novo_id() -> str:
+    # 12 hex dígitos: repetição desprezível mesmo com milhares de disparos do gerador
+    return f"t-{uuid.uuid4().hex[:12]}"
 
 
 class Transferencias:
@@ -23,7 +29,9 @@ class Transferencias:
         tid = env["transferencia_id"]
         campo = "analise" if env["tipo"] == "AnaliseConcluida" else "reserva"
         with self._trava:
-            respostas = self._pendentes[tid]
+            respostas = self._pendentes.get(tid)
+            if respostas is None:  # transferência já decidida ou desconhecida
+                return
             respostas[campo] = env["dados"]["resultado"]
             if len(respostas) < 2:
                 return

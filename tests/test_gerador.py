@@ -62,7 +62,7 @@ def test_desligar_interrompe_os_disparos():
     assert not g.estado()["ligado"]
     total = len(coletor.chamadas)
     time.sleep(0.1)
-    assert len(coletor.chamadas) <= total + 1
+    assert len(coletor.chamadas) == total
 
 
 def test_religar_troca_os_parametros_sem_duplicar_o_gerador():
@@ -148,6 +148,26 @@ def test_post_recusa_parametros_invalidos(api, corpo):
     r = c.post("/gerador", json=corpo)
     assert r.status_code == 422
     assert not g.estado()["ligado"]
+
+
+@pytest.mark.parametrize("corpo", [
+    {"ligado": False, "duracao": 0},
+    {"ligado": False, "intervalo": ""},
+    {"ligado": False, "intervalo": "3-1", "duracao": -5},
+])
+def test_desligar_ignora_parametros_que_so_servem_para_ligar(api, corpo):
+    c, g, _ = api
+    c.post("/gerador", json={"ligado": True, "duracao": 60})
+    r = c.post("/gerador", json=corpo)
+    assert r.status_code == 200
+    assert not g.estado()["ligado"]
+
+
+def test_ids_de_transferencia_nao_se_repetem_numa_rodada_longa():
+    from transferencias.logica import novo_id
+    ids = [novo_id() for _ in range(200_000)]
+    assert len(set(ids)) == len(ids)
+    assert all(i.startswith("t-") for i in ids)
 
 
 def test_teto_da_duracao_e_configuravel(api, monkeypatch):

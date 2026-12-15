@@ -1,7 +1,8 @@
 import random
 import threading
 import time
-import uuid
+
+from transferencias.logica import novo_id
 
 CONTAS = ("A", "B", "C")
 VALOR_MIN, VALOR_MAX = 10, 1000
@@ -69,10 +70,11 @@ class Gerador:
                 if parar is not self._parar:
                     return
                 self.disparos += 1
-            self._disparar(*self._sortear())
+                # ainda sob a trava: um desligar() concorrente não deixa escapar mais um disparo
+                self._disparar(*self._sortear())
 
     def _sortear(self):
         origem = self._sorteio.choice(CONTAS)
         destino = self._sorteio.choice(CONTAS)
         valor = self._sorteio.randint(VALOR_MIN, VALOR_MAX)
-        return f"t-{uuid.uuid4().hex[:4]}", origem, destino, valor
+        return novo_id(), origem, destino, valor

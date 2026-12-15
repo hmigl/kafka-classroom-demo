@@ -145,3 +145,13 @@ def test_concorrencia_entre_fluxos_gera_eventos_concorrentes():
     a2 = por_t("t-2", "antifraude", "interno")[0]["vetor_depois"]
     c1 = por_t("t-1", "contas", "interno")[0]["vetor_depois"]
     assert compare(a2, c1) == "∥"
+
+
+def test_resposta_de_transferencia_ja_decidida_e_ignorada_sem_derrubar_o_consumo():
+    m = Mundo()
+    m.t.solicitar("t-1", "A", "B", 100)
+    m.drenar()
+    assert m.t.resultados["t-1"] == "concluida"
+    repetida = {"tipo": "AnaliseConcluida", "transferencia_id": "t-1", "dados": {"resultado": "Aprovada"}}
+    m.t.tratar(repetida)
+    assert m.t.resultados["t-1"] == "concluida"
