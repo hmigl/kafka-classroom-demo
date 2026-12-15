@@ -1,3 +1,12 @@
+x-servico: &servico
+  depends_on:
+    kafka-init:
+      condition: service_completed_successfully
+  environment: &env
+    KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+    DELAY_PROCESSAMENTO: ${DELAY_PROCESSAMENTO:-0.5-3.0}
+    DELAY_ENVIO: ${DELAY_ENVIO:-0.0-1.0}
+
 services:
   kafka:
     image: apache/kafka:3.9.0
@@ -13,13 +22,27 @@ services:
       KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
       KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
       KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
-      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "true"
-      KAFKA_NUM_PARTITIONS: 1
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "false"
     healthcheck:
       test: ["CMD-SHELL", "/opt/kafka/bin/kafka-topics.sh --bootstrap-server localhost:9092 --list || exit 1"]
       interval: 5s
       timeout: 5s
       retries: 10
+
+  # Cria explicitamente os tópicos (1 partição cada) e termina.
+  kafka-init:
+    image: apache/kafka:3.9.0
+    container_name: kafka-init
+    depends_on:
+      kafka:
+        condition: service_healthy
+    restart: "no"
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        for t in transferencias.inbox antifraude.inbox contas.inbox clock-events; do
+          /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:9092 --create --if-not-exists --topic $$t --partitions 1 --replication-factor 1
+        done
 
   kafka-ui:
     image: provectuslabs/kafka-ui:v0.7.2
@@ -33,41 +56,25 @@ services:
       kafka:
         condition: service_healthy
 
-  producer:
-    build: ./producer
-    container_name: producer
+  transferencias:
+    <<: *servico
+    build:
+      context: .
+      dockerfile: transferencias/Dockerfile
+    container_name: transferencias
     ports:
       - "8000:8000"
-    environment:
-      KAFKA_BOOTSTRAP_SERVERS: kafka:9092
-      KAFKA_TOPIC: demo-events
-    depends_on:
-      kafka:
-        condition: service_healthy
 
-  consumer-1:
-    build: ./consumer
-    container_name: consumer-1
-    environment:
-      CONSUMER_NAME: consumer-1
-      KAFKA_BOOTSTRAP_SERVERS: kafka:9092
-      KAFKA_TOPIC: demo-events
-      KAFKA_GROUP_ID: group-consumer-1
-      AUTO_OFFSET_RESET: latest
-    depends_on:
-      kafka:
-        condition: service_healthy
+  antifraude:
+    <<: *servico
+    build:
+      context: .
+      dockerfile: antifraude/Dockerfile
+    container_name: antifraude
 
-  consumer-2:
-    build: ./consumer
-    container_name: consumer-2
-    profiles: ["consumer2"]
-    environment:
-      CONSUMER_NAME: consumer-2
-      KAFKA_BOOTSTRAP_SERVERS: kafka:9092
-      KAFKA_TOPIC: demo-events
-      KAFKA_GROUP_ID: group-consumer-2
-      AUTO_OFFSET_RESET: latest
-    depends_on:
-      kafka:
-        condition: service_healthy
+  contas:
+    <<: *servico
+    build:
+      context: .
+      dockerfile: contas/Dockerfile
+    container_name: contas
