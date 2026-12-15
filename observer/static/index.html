@@ -12,6 +12,17 @@
   #estado { font-size: 12px; opacity: .7; }
   button { font: inherit; padding: 4px 12px; cursor: pointer; }
   #aviso { font-size: 12px; opacity: .75; margin: 0 0 12px; }
+  #controles { display: flex; flex-wrap: wrap; gap: 12px 24px; align-items: center; padding: 10px 12px; margin-bottom: 12px; border: 1px solid rgba(128,128,128,.25); border-radius: 6px; }
+  .grupo { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .grupo-titulo { font-size: 12px; font-weight: 600; opacity: .75; text-transform: uppercase; letter-spacing: .03em; }
+  #form-transferencia { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  #form-transferencia label { display: flex; align-items: center; gap: 4px; font-size: 13px; }
+  #form-transferencia select, #form-transferencia input { font: inherit; padding: 3px 6px; }
+  #form-transferencia input[type="number"] { width: 88px; }
+  #feedback { width: 100%; font-size: 13px; margin: 0; min-height: 1.2em; }
+  #feedback:empty { display: none; }
+  #feedback.ok { color: var(--recebimento); }
+  #feedback.erro { color: #d93025; }
   table { border-collapse: collapse; width: 100%; font-variant-numeric: tabular-nums; }
   th, td { text-align: left; padding: 4px 10px; border-bottom: 1px solid rgba(128,128,128,.25); white-space: nowrap; }
   th { position: sticky; top: 0; background: Canvas; }
@@ -28,6 +39,37 @@
   <button id="limpar">limpar visualização</button>
 </header>
 <p id="aviso">“Limpar visualização” só apaga o histórico do observer. Relógios e saldos só voltam ao início com o script <code>reset</code>.</p>
+<section id="controles" aria-label="Disparo de transferências">
+  <div class="grupo">
+    <span class="grupo-titulo">Cenários</span>
+    <button type="button" data-cenario="sucesso" title="A→B 100">sucesso</button>
+    <button type="button" data-cenario="fraude" title="A→B 900">fraude</button>
+    <button type="button" data-cenario="sem-saldo" title="C→A 50">sem-saldo</button>
+    <button type="button" data-cenario="concorrencia" title="sucesso (A→B 100) + sem-saldo (C→A 50) simultâneos">concorrencia</button>
+  </div>
+  <form id="form-transferencia" novalidate>
+    <span class="grupo-titulo">Nova transferência</span>
+    <label>origem
+      <select name="origem" id="origem">
+        <option value="A">A</option>
+        <option value="B">B</option>
+        <option value="C">C</option>
+      </select>
+    </label>
+    <label>destino
+      <select name="destino" id="destino">
+        <option value="A">A</option>
+        <option value="B" selected>B</option>
+        <option value="C">C</option>
+      </select>
+    </label>
+    <label>valor
+      <input type="number" name="valor" id="valor" step="any" value="100">
+    </label>
+    <button type="submit">enviar</button>
+  </form>
+  <p id="feedback" role="status" aria-live="polite"></p>
+</section>
 <table>
   <thead><tr>
     <th>processo</th><th>tipo</th><th>descrição</th><th>msg_id</th>
@@ -35,12 +77,66 @@
   </tr></thead>
   <tbody id="corpo"></tbody>
 </table>
-<div id="vazio">Nenhum evento ainda. Dispare uma transferência (<code>./demo.sh sucesso</code>).</div>
+<div id="vazio">Nenhum evento ainda. Dispare uma transferência acima ou pelo script <code>demo</code>.</div>
 <script>
+const TRANSFERENCIAS_URL = "http://localhost:8000/transferencias";
+const CENARIOS = {
+  sucesso: [{ origem: "A", destino: "B", valor: 100 }],
+  fraude: [{ origem: "A", destino: "B", valor: 900 }],
+  "sem-saldo": [{ origem: "C", destino: "A", valor: 50 }],
+  concorrencia: [
+    { origem: "A", destino: "B", valor: 100 },
+    { origem: "C", destino: "A", valor: 50 },
+  ],
+};
+
 const corpo = document.getElementById("corpo");
 const vazio = document.getElementById("vazio");
 const estado = document.getElementById("estado");
+const feedback = document.getElementById("feedback");
 const vistos = new Set();
+
+function mostrarFeedback(texto, tipo) {
+  feedback.textContent = texto;
+  feedback.className = tipo || "";
+  feedback.setAttribute("role", tipo === "erro" ? "alert" : "status");
+}
+
+function formatarErroApi(status, corpoErro) {
+  if (corpoErro && Array.isArray(corpoErro.detail)) {
+    return corpoErro.detail
+      .map(item => {
+        const campo = Array.isArray(item.loc) ? item.loc.filter(p => p !== "body").join(".") : "";
+        return campo ? `${campo}: ${item.msg}` : item.msg;
+      })
+      .join("; ");
+  }
+  if (corpoErro && typeof corpoErro.detail === "string") {
+    return corpoErro.detail;
+  }
+  return `HTTP ${status}`;
+}
+
+async function enviarTransferencia(dados) {
+  let resp;
+  try {
+    resp = await fetch(TRANSFERENCIAS_URL, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(dados),
+    });
+  } catch (err) {
+    throw new Error(`Não foi possível conectar a ${TRANSFERENCIAS_URL} (${err.message})`);
+  }
+  let json = null;
+  try {
+    json = await resp.json();
+  } catch (_) {}
+  if (!resp.ok) {
+    throw new Error(formatarErroApi(resp.status, json));
+  }
+  return json;
+}
 
 const vet = v => "[" + v.join(",") + "]";
 
@@ -88,6 +184,43 @@ function conectar() {
 document.getElementById("limpar").onclick = async () => {
   if (!confirm("Isto só limpa a visualização. Relógios e saldos dos processos NÃO são zerados: para isso use o script reset. Continuar?")) return;
   await fetch("/limpar", { method: "POST" });
+};
+
+for (const botao of document.querySelectorAll("[data-cenario]")) {
+  botao.onclick = async () => {
+    const nome = botao.dataset.cenario;
+    const itens = CENARIOS[nome];
+    if (!itens) return;
+    botao.disabled = true;
+    try {
+      const respostas = await Promise.all(itens.map(enviarTransferencia));
+      const ids = respostas.map(r => r.transferencia_id).join(", ");
+      mostrarFeedback(`Cenário "${nome}" disparado (${ids}).`, "ok");
+    } catch (err) {
+      mostrarFeedback(`Erro no cenário "${nome}": ${err.message}`, "erro");
+    } finally {
+      botao.disabled = false;
+    }
+  };
+}
+
+document.getElementById("form-transferencia").onsubmit = async (ev) => {
+  ev.preventDefault();
+  const form = ev.currentTarget;
+  const origem = form.elements.origem.value;
+  const destino = form.elements.destino.value;
+  const valorBruto = form.elements.valor.value.trim();
+  const valor = valorBruto === "" ? null : Number(valorBruto);
+  const botao = form.querySelector('button[type="submit"]');
+  botao.disabled = true;
+  try {
+    const resp = await enviarTransferencia({ origem, destino, valor });
+    mostrarFeedback(`Transferência ${resp.transferencia_id} disparada (${origem}→${destino} ${valor}).`, "ok");
+  } catch (err) {
+    mostrarFeedback(`Erro ao disparar transferência: ${err.message}`, "erro");
+  } finally {
+    botao.disabled = false;
+  }
 };
 
 conectar();

@@ -66,3 +66,6 @@ def test_dashboard_e_servido_na_raiz(tmp_path):
     with TestClient(criar_app(EventStore(tmp_path / "e.jsonl"))) as c:
         r = c.get("/")
         assert r.status_code == 200 and "text/html" in r.headers["content-type"]
+        for cenario in ("sucesso", "fraude", "sem-saldo", "concorrencia"):
+            assert f'data-cenario="{cenario}"' in r.text
+        assert 'id="form-transferencia"' in r.text
