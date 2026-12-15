@@ -7,6 +7,7 @@ from pathlib import Path
 
 from fastapi import FastAPI
 from fastapi.responses import FileResponse, StreamingResponse
+from fastapi.staticfiles import StaticFiles
 
 ESTATICO = Path(__file__).parent / "static"
 
@@ -68,4 +69,5 @@ def criar_app(store, consumir=None) -> FastAPI:
     def dashboard():
         return FileResponse(ESTATICO / "index.html")
 
+    app.mount("/static", StaticFiles(directory=ESTATICO), name="static")
     return app
