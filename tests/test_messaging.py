@@ -123,3 +123,19 @@ def test_ambiente_le_as_faixas_de_delay(monkeypatch):
     p = Processo.do_ambiente("contas", publicar=lambda t, m: None)
     assert p.delay_processamento == (0.1, 0.2) and p.delay_envio == (0.0, 0.0)
     assert p.indice == 2
+
+
+def test_emitir_o_registro_nao_altera_os_relogios_nem_derruba_o_algoritmo():
+    chamadas = []
+
+    def publicar(topico, msg):
+        chamadas.append(topico)
+        if topico == "clock-events":
+            raise RuntimeError("observer fora do ar")
+
+    p = Processo("contas", publicar, esperar=lambda s: None, saida=lambda l: None)
+    p.interno("a", "t-1", processamento=False)
+    p.enviar("ReservaConcluida", ["transferencias"], "t-1", {"resultado": "SaldoReservado"})
+    # só os dois eventos do algoritmo avançaram os relógios; as emissões falhas não contaram
+    assert p.clocks.internal()[1:2] == (3,) and p.clocks.internal()[3] == [0, 0, 4]
+    assert "transferencias.inbox" in chamadas

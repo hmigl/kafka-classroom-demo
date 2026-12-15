@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<title>Observer · relógios lógicos</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  :root { color-scheme: light dark; --interno: #8a8f98; --envio: #2f6fdb; --recebimento: #1f9d55; }
+  body { font: 14px/1.4 system-ui, sans-serif; margin: 0; padding: 16px 24px; }
+  header { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; margin-bottom: 12px; }
+  h1 { font-size: 18px; margin: 0; }
+  #estado { font-size: 12px; opacity: .7; }
+  button { font: inherit; padding: 4px 12px; cursor: pointer; }
+  #aviso { font-size: 12px; opacity: .75; margin: 0 0 12px; }
+  table { border-collapse: collapse; width: 100%; font-variant-numeric: tabular-nums; }
+  th, td { text-align: left; padding: 4px 10px; border-bottom: 1px solid rgba(128,128,128,.25); white-space: nowrap; }
+  th { position: sticky; top: 0; background: Canvas; }
+  td.mono { font-family: ui-monospace, monospace; }
+  .tipo { font-weight: 600; }
+  .interno .tipo { color: var(--interno); } .envio .tipo { color: var(--envio); } .recebimento .tipo { color: var(--recebimento); }
+  #vazio { opacity: .6; padding: 24px 0; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Eventos dos relógios lógicos</h1>
+  <span id="estado">conectando…</span>
+  <button id="limpar">limpar visualização</button>
+</header>
+<p id="aviso">“Limpar visualização” só apaga o histórico do observer. Relógios e saldos só voltam ao início com o script <code>reset</code>.</p>
+<table>
+  <thead><tr>
+    <th>processo</th><th>tipo</th><th>descrição</th><th>msg_id</th>
+    <th>L antes→depois</th><th>V antes→depois</th><th>transferência</th>
+  </tr></thead>
+  <tbody id="corpo"></tbody>
+</table>
+<div id="vazio">Nenhum evento ainda. Dispare uma transferência (<code>./demo.sh sucesso</code>).</div>
+<script>
+const corpo = document.getElementById("corpo");
+const vazio = document.getElementById("vazio");
+const estado = document.getElementById("estado");
+const vistos = new Set();
+
+const vet = v => "[" + v.join(",") + "]";
+
+function adicionar(e) {
+  if (vistos.has(e.evento_id + "|" + e.ts_fisico)) return;
+  vistos.add(e.evento_id + "|" + e.ts_fisico);
+  const tr = document.createElement("tr");
+  tr.className = e.tipo;
+  const celulas = [
+    [e.processo], [e.tipo, "tipo"], [e.descricao], [e.msg_id ?? "—", "mono"],
+    [`${e.lamport_antes}→${e.lamport_depois}`, "mono"],
+    [`${vet(e.vetor_antes)}→${vet(e.vetor_depois)}`, "mono"],
+    [e.transferencia_id ?? "—", "mono"],
+  ];
+  for (const [texto, classe] of celulas) {
+    const td = document.createElement("td");
+    td.textContent = texto;
+    if (classe) td.className = classe;
+    tr.appendChild(td);
+  }
+  corpo.appendChild(tr);
+  vazio.style.display = "none";
+  window.scrollTo(0, document.body.scrollHeight);
+}
+
+function zerar() {
+  corpo.replaceChildren();
+  vistos.clear();
+  vazio.style.display = "";
+}
+
+async function carregar() {
+  const historico = await (await fetch("/events")).json();
+  historico.forEach(adicionar);
+}
+
+function conectar() {
+  const fonte = new EventSource("/stream");
+  fonte.onopen = () => { estado.textContent = "ao vivo"; };
+  fonte.onerror = () => { estado.textContent = "reconectando…"; };
+  fonte.onmessage = m => adicionar(JSON.parse(m.data));
+  fonte.addEventListener("limpar", zerar);
+}
+
+document.getElementById("limpar").onclick = async () => {
+  if (!confirm("Isto só limpa a visualização. Relógios e saldos dos processos NÃO são zerados: para isso use o script reset. Continuar?")) return;
+  await fetch("/limpar", { method: "POST" });
+};
+
+conectar();
+carregar();
+</script>
+</body>
+</html>
