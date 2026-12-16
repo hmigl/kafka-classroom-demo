@@ -1,6 +1,8 @@
 import logging
+import math
 import os
 import threading
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
 from typing import Literal
 
@@ -13,23 +15,41 @@ from transferencias.gerador import Gerador
 from transferencias.logica import Transferencias, novo_id
 
 logging.basicConfig(level=logging.INFO)
+logger = logging.getLogger("transferencias")
 
 servico: Transferencias | None = None
 gerador: Gerador | None = None
+disparos: ThreadPoolExecutor | None = None
 
-GERADOR_DURACAO_MAX = float(os.getenv("GERADOR_DURACAO_MAX", "300"))
+GERADOR_DURACAO_MAX_PADRAO = 300.0
 GERADOR_INTERVALO_MIN = 0.1
+GERADOR_WORKERS = 16
+
+
+def ler_duracao_max(texto):
+    try:
+        valor = float(texto)
+    except (TypeError, ValueError):
+        valor = math.nan
+    if math.isfinite(valor) and valor > 0:
+        return valor
+    logger.warning("GERADOR_DURACAO_MAX inválido (%r); usando %g s", texto, GERADOR_DURACAO_MAX_PADRAO)
+    return GERADOR_DURACAO_MAX_PADRAO
+
+
+GERADOR_DURACAO_MAX = ler_duracao_max(os.getenv("GERADOR_DURACAO_MAX", str(GERADOR_DURACAO_MAX_PADRAO)))
 
 
 def _disparar_em_segundo_plano(tid, origem, destino, valor):
-    threading.Thread(target=servico.solicitar, args=(tid, origem, destino, valor), daemon=True).start()
+    disparos.submit(servico.solicitar, tid, origem, destino, valor)
 
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
-    global servico, gerador
+    global servico, gerador, disparos
     parar = threading.Event()
     servico = Transferencias(criar_processo("transferencias"))
+    disparos = ThreadPoolExecutor(max_workers=GERADOR_WORKERS, thread_name_prefix="gerador")
     gerador = Gerador(_disparar_em_segundo_plano)
     fio = threading.Thread(target=consumir, args=(servico.processo, servico.tratar, parar), daemon=True)
     fio.start()
@@ -37,6 +57,7 @@ async def lifespan(_app: FastAPI):
         yield
     finally:
         gerador.desligar()
+        disparos.shutdown(wait=True, cancel_futures=True)
         parar.set()
         fio.join(timeout=5)
 

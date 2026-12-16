@@ -1,10 +1,13 @@
+import logging
 import random
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 from fastapi.testclient import TestClient
 
+from common.messaging import Processo
 from transferencias import app as transferencias_app
 from transferencias.gerador import CONTAS, VALOR_MAX, VALOR_MIN, Gerador
 
@@ -185,7 +188,47 @@ def test_disparos_seguem_pelo_mesmo_solicitar_da_api(monkeypatch):
             chamadas(*args)
 
     monkeypatch.setattr(transferencias_app, "servico", FakeServico())
-    g = Gerador(transferencias_app._disparar_em_segundo_plano)
-    g.ligar((0.01, 0.01), duracao=0.2)
-    assert esperar_ate(lambda: not g.estado()["ligado"])
-    assert esperar_ate(lambda: len(chamadas.chamadas) == g.estado()["disparos"] > 0)
+    with ThreadPoolExecutor(max_workers=4) as executor:
+        monkeypatch.setattr(transferencias_app, "disparos", executor)
+        g = Gerador(transferencias_app._disparar_em_segundo_plano)
+        g.ligar((0.01, 0.01), duracao=0.2)
+        assert esperar_ate(lambda: not g.estado()["ligado"])
+    assert len(chamadas.chamadas) == g.estado()["disparos"] > 0
+
+
+@pytest.mark.parametrize("texto, esperado", [("120", 120.0), ("0.5", 0.5)])
+def test_le_duracao_max_valida(texto, esperado, caplog):
+    assert transferencias_app.ler_duracao_max(texto) == esperado
+    assert not caplog.records
+
+
+@pytest.mark.parametrize("texto", ["5m", "", "nan", "inf", "0", "-10"])
+def test_duracao_max_invalida_usa_o_padrao_e_avisa(texto, caplog):
+    with caplog.at_level(logging.WARNING, logger="transferencias"):
+        assert transferencias_app.ler_duracao_max(texto) == transferencias_app.GERADOR_DURACAO_MAX_PADRAO
+    assert "GERADOR_DURACAO_MAX" in caplog.text
+
+
+def test_desligamento_espera_as_transferencias_em_andamento(monkeypatch):
+    publicadas = Coletor()
+
+    def publicar_devagar(topico, mensagem):
+        time.sleep(0.2)
+        publicadas(topico, mensagem)
+
+    def criar_processo(nome):
+        return Processo(nome, publicar_devagar, esperar=lambda s: None, saida=lambda linha: None)
+
+    def consumir(processo, tratar, parar):
+        parar.wait()
+
+    for nome in ("servico", "gerador", "disparos"):
+        monkeypatch.setattr(transferencias_app, nome, None)
+    monkeypatch.setattr(transferencias_app, "criar_processo", criar_processo)
+    monkeypatch.setattr(transferencias_app, "consumir", consumir)
+    with TestClient(transferencias_app.app) as c:
+        c.post("/gerador", json={"ligado": True, "intervalo": "0.1-0.1", "duracao": 60})
+        assert esperar_ate(lambda: transferencias_app.gerador.estado()["disparos"] >= 3)
+    total = transferencias_app.gerador.estado()["disparos"]
+    solicitadas = [m for t, m in publicadas.chamadas if t == "antifraude.inbox"]
+    assert len(solicitadas) == total
