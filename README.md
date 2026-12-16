@@ -7,21 +7,26 @@ Projeto prático de **Fundamentos de Sistemas Distribuídos (FSD 2026.2)**: **3 
 ## Arquitetura
 
 ```text
-                 HTTP POST /transferencias
-   navegador ───────────────────────────────┐
-   / curl                                   ▼
-                                    ┌───────────────┐
-                                    │ transferencias│  P0
-                                    └──────┬────────┘
-              transferencias.inbox ▲       │ multicast
-                                   │       ▼
-                ┌──────────────────┴─┐   ┌────────────────┐
-           P1   │     antifraude     │   │     contas     │  P2
-                └────────────────────┘   └────────────────┘
-                 antifraude.inbox          contas.inbox
+   dashboard ──:8081──► observer ──┐ repasse HTTP
+   curl ──────────:8000────────────┤
+                                   ▼
+                         ┌────────────────┐
+                         │ transferencias │  P0
+                         └─┬──▲──────▲──┬─┘
+                           │  │      │  │
+             ┌─────────────┘  │      │  └─────────────┐
+             │  ┌─────────────┘      └─────────────┐  │
+             ▼  │                                  │  ▼
+        ┌────────────┐                         ┌────────────┐
+   P1   │ antifraude │                         │   contas   │  P2
+        └────────────┘                         └────────────┘
 
    todos os serviços ──(registro de cada evento)──► clock-events ──► observer ──SSE──► dashboard
 ```
+
+- **Setas para baixo:** `TransferenciaSolicitada` em multicast para `antifraude.inbox` e `contas.inbox`; depois da decisão, `Efetivar` ou `Liberar` só para `contas.inbox`.
+- **Setas para cima:** `AnaliseConcluida` e `ReservaConcluida` em `transferencias.inbox`.
+- **Disparos HTTP:** o dashboard só fala com o `observer` (`:8081`), que repassa `POST /transferencias` e `/gerador` ao `transferencias`; scripts e `curl` podem chamar a porta `8000` direto.
 
 ### Serviços
 
@@ -30,7 +35,7 @@ Projeto prático de **Fundamentos de Sistemas Distribuídos (FSD 2026.2)**: **3 
 | `transferencias` | `0` | `:8000` (`POST /transferencias`, `POST`/`GET /gerador`, `/docs`) | Orquestra a transferência e decide o resultado final |
 | `antifraude` | `1` | — | Analisa o risco (`valor > 800` ou `origem == destino` → `Suspeita`) |
 | `contas` | `2` | — | Mantém saldos em memória (`A = 1000`, `B = 500`, `C = 0`), bloqueia, efetiva ou libera |
-| `observer` | — *(fora do vetor)* | `:8081` (dashboard, `/events`, `/stream`, `/limpar`) | Event store (JSONL) e visualização em tempo real |
+| `observer` | — *(fora do vetor)* | `:8081` (dashboard, `/events`, `/stream`, `/limpar`; `POST /transferencias` e `GET`/`POST /gerador` repassados ao `transferencias`) | Event store (JSONL) e visualização em tempo real |
 | `kafka` | — | — | Broker Apache Kafka em modo KRaft (1 nó, sem ZooKeeper) |
 | `kafka-init` | — | — | Cria os 4 tópicos explicitamente e encerra |
 | `kafka-ui` | — | `:8080` | Inspeção visual dos tópicos e mensagens do broker |
@@ -146,7 +151,7 @@ Disponíveis nos scripts (`./demo.sh <cenario>` / `.\demo.ps1 <cenario>`) e como
 | `sem-saldo` | `C → A` (`50`) | `Aprovada` + `SaldoInsuficiente` → **cancelada** (sem envio) |
 | `concorrencia` | `sucesso` + `sem-saldo` juntos | Os dois resultados acima em paralelo, com eventos concorrentes entre fluxos |
 
-### Variáveis de ambiente de atraso
+### Variáveis de ambiente
 
 Configuráveis antes de subir o compose (os delays sempre rodam **fora** do lock dos relógios):
 
@@ -154,6 +159,7 @@ Configuráveis antes de subir o compose (os delays sempre rodam **fora** do lock
 | :--- | :---: | :--- |
 | `DELAY_PROCESSAMENTO` | `0.5-3.0` s | Intervalo aleatório antes de cada evento interno de processamento |
 | `DELAY_ENVIO` | `0.0-1.0` s | Intervalo aleatório antes de cada publicação no Kafka |
+| `GERADOR_DURACAO_MAX` | `300` s | Teto da `duracao` aceita pelo [gerador automático](#gerador-automático-modo-carga) |
 
 ---
 
@@ -244,23 +250,23 @@ Executando `./reset.sh` (ou `.\reset.ps1`) seguido de `./demo.sh sucesso` (ou `.
 
 ### Logs no terminal
 
-Cada processo imprime uma linha colorida por evento (cinza = interno, azul = envio, verde = recebimento):
+Cada processo imprime uma linha colorida por evento (cinza = interno, azul = envio, verde = recebimento). No `docker compose logs`, cada linha vem prefixada pelo nome do contêiner (`antifraude  | ...`):
 
 ```text
 [transferencias] INTERNO     valida a requisição | L: 0→1 | V: [0,0,0]→[1,0,0]
-[transferencias] ENVIO       msg=a1b2c3 TransferenciaSolicitada → antifraude, contas | L: 1→2 | V: [1,0,0]→[2,0,0]
-[antifraude]     RECEBIMENTO msg=a1b2c3 TransferenciaSolicitada ← transferencias | L: 0→3 | V: [0,0,0]→[2,1,0]
-[contas]         RECEBIMENTO msg=a1b2c3 TransferenciaSolicitada ← transferencias | L: 0→3 | V: [0,0,0]→[2,0,1]
-[antifraude]     INTERNO     analisa o risco → Aprovada | L: 3→4 | V: [2,1,0]→[2,2,0]
-[contas]         INTERNO     bloqueia o saldo → SaldoReservado | L: 3→4 | V: [2,0,1]→[2,0,2]
-[antifraude]     ENVIO       msg=b2c3d4 AnaliseConcluida → transferencias | L: 4→5 | V: [2,2,0]→[2,3,0]
-[contas]         ENVIO       msg=c3d4e5 ReservaConcluida → transferencias | L: 4→5 | V: [2,0,2]→[2,0,3]
-[transferencias] RECEBIMENTO msg=b2c3d4 AnaliseConcluida ← antifraude | L: 2→6 | V: [2,0,0]→[3,3,0]
-[transferencias] RECEBIMENTO msg=c3d4e5 ReservaConcluida ← contas | L: 6→7 | V: [3,3,0]→[4,3,3]
+[transferencias] ENVIO       msg=d94945 TransferenciaSolicitada → antifraude, contas | L: 1→2 | V: [1,0,0]→[2,0,0]
+[antifraude] RECEBIMENTO msg=d94945 TransferenciaSolicitada ← transferencias | L: 0→3 | V: [0,0,0]→[2,1,0]
+[antifraude] INTERNO     analisa o risco → Aprovada | L: 3→4 | V: [2,1,0]→[2,2,0]
+[antifraude] ENVIO       msg=b25044 AnaliseConcluida → transferencias | L: 4→5 | V: [2,2,0]→[2,3,0]
+[contas] RECEBIMENTO msg=d94945 TransferenciaSolicitada ← transferencias | L: 0→3 | V: [0,0,0]→[2,0,1]
+[contas] INTERNO     bloqueia o saldo → SaldoReservado | L: 3→4 | V: [2,0,1]→[2,0,2]
+[contas] ENVIO       msg=0639fe ReservaConcluida → transferencias | L: 4→5 | V: [2,0,2]→[2,0,3]
+[transferencias] RECEBIMENTO msg=b25044 AnaliseConcluida ← antifraude | L: 2→6 | V: [2,0,0]→[3,3,0]
+[transferencias] RECEBIMENTO msg=0639fe ReservaConcluida ← contas | L: 6→7 | V: [3,3,0]→[4,3,3]
 [transferencias] INTERNO     decide → concluida | L: 7→8 | V: [4,3,3]→[5,3,3]
-[transferencias] ENVIO       msg=d4e5f6 Efetivar → contas | L: 8→9 | V: [5,3,3]→[6,3,3]
-[contas]         RECEBIMENTO msg=d4e5f6 Efetivar ← transferencias | L: 5→10 | V: [2,0,3]→[6,3,4]
-[contas]         INTERNO     debita A e credita B (100) | L: 10→11 | V: [6,3,4]→[6,3,5]
+[transferencias] ENVIO       msg=6ab666 Efetivar → contas | L: 8→9 | V: [5,3,3]→[6,3,3]
+[contas] RECEBIMENTO msg=6ab666 Efetivar ← transferencias | L: 5→10 | V: [2,0,3]→[6,3,4]
+[contas] INTERNO     debita A e credita B (100.0) | L: 10→11 | V: [6,3,4]→[6,3,5]
 ```
 
 ### Dashboard (`http://localhost:8081`)
@@ -271,31 +277,38 @@ O dashboard exibe em tempo real:
 3. **Controles de disparo** (botões de cenário, formulário livre e toggle do gerador automático).
 4. **Tabela de eventos** ao vivo com processo, tipo, descrição, `msg_id`, `L antes→depois`, `V antes→depois` e `transferencia_id`.
 
+O mesmo cenário `sucesso` da [execução de referência](#execução-de-referência-saída-esperada), com `antifraude` respondendo primeiro (`Tn`, `An` e `Cn` são os eventos `T#n`, `A#n` e `C#n` da tabela; cada diagonal é uma mensagem, do envio até o recebimento):
+
 ```text
-transferencias ──●(L=1 [1,0,0])──●(L=2 [2,0,0])────────────────────●(L=6 [3,3,0])──●(L=7 [4,3,3])──●(L=8 [5,3,3])──●(L=9 [6,3,3])─────────
-                                  │         \                     ▲               ▲                                 \
-antifraude     ───────────────────▼──────────●(L=3 [2,1,0])──●(L=4 [2,2,0])──●(L=5 [2,3,0])──────────────────────────\────────────────────
-                                              \                                                                       \
-contas         ────────────────────────────────▼──────────────●(L=3 [2,0,1])──●(L=4 [2,0,2])──●(L=5 [2,0,3])───────────▼──●(L=10 [6,3,4])──●(L=11 [6,3,5])
+transferencias  ────T1────T2───────────────────T3──T4────T5────T6─────────────────────
+                          │╲                  ╱   ╱              ╲
+                          │ ╲                ╱   ╱                ╲
+                          │  ╲              ╱   ╱                  ╲
+antifraude      ──────────┼───A1────A2────A3───╱────────────────────╲─────────────────
+                           ╲                  ╱                      ╲
+                            ╲                ╱                        ╲
+                             ╲              ╱                          ╲
+contas          ──────────────C1────C2────C3────────────────────────────C4────C5──────
 ```
 
 #### Diagrama espaço-tempo e evolução dos relógios
 
 ![Diagrama espaço-tempo dos relógios lógicos no dashboard](docs/imagens/grafico-relogios.png)
 
-O print acima mostra uma transferência completa (`t-c06f`, `A→B 100`) executada ao vivo no dashboard:
-- **Controles no topo:** botões dos 4 cenários, formulário livre *Nova transferência* (com confirmação em verde), pausa/rolagem da janela deslizante e o checkbox **ordenar por Lamport**.
-- **Multicast (`→`):** o envio em `transferencias` (`L=20 [14,6,8]`, círculo azul) dispara setas simultâneas para `antifraude` (`L=21 [14,7,8]`) e `contas` (`L=21 [14,6,11]`, círculos verdes).
-- **Concorrência (`∥`):** enquanto `antifraude` analisa o risco (`L=22 [14,8,8]`), `contas` bloqueia o saldo (`L=22 [14,6,12]`) em paralelo — os vetores são incomparáveis (`8 > 6` na posição 1 e `8 < 12` na posição 2).
-- **Convergência e efetivação:** ambas as respostas retornam para `transferencias` (`L=24 [15,9,8]` e `L=25 [16,9,13]`), que decide (`L=26 [17,9,13]`) e envia `Efetivar` (`L=27 [18,9,13]`) para `contas` finalizar o débito e crédito (`L=28 [18,9,14]` → `L=29 [18,9,15]`).
+O print acima mostra duas transferências `sucesso` seguidas, logo depois do `reset` (`t-d3fcacf6eff6` e `t-f966acd37fd7`), com **ordenar por Lamport** ligado:
+- **Controles no topo:** botões dos 4 cenários, formulário livre *Nova transferência*, o toggle do **gerador** (intervalo, duração e estado), pausa/janela/rolagem do diagrama, o checkbox **ordenar por Lamport** e o filtro **destacar transferência**.
+- **Multicast (`→`):** o envio em `transferencias` (`L=2 [2,0,0]`, círculo azul) dispara setas para `antifraude` (`L=3 [2,1,0]`) e `contas` (`L=3 [2,0,1]`, círculos verdes).
+- **Concorrência (`∥`):** enquanto `antifraude` analisa o risco (`L=4 [2,2,0]`), `contas` bloqueia o saldo (`L=4 [2,0,2]`) em paralelo: os vetores são incomparáveis (`2 > 0` na posição 1 e `0 < 2` na posição 2).
+- **Convergência e efetivação:** nesta execução a resposta de `contas` chegou primeiro (`L=6 [3,0,3]`), depois a de `antifraude` (`L=7 [4,3,3]`); `transferencias` decide (`L=8 [5,3,3]`) e envia `Efetivar` (`L=9 [6,3,3]`) para `contas` debitar e creditar (`L=10 [6,3,4]` → `L=11 [6,3,5]`), exatamente como na [execução de referência](#execução-de-referência-saída-esperada).
+- **Segunda transferência:** os relógios continuam de onde pararam (`L=10 [7,3,3]` em `transferencias`), e o recebimento em `antifraude` salta de `L=5` para `L=12 [8,4,3]` pela regra `max(L, L_msg) + 1`.
 
 #### Tabela de passo a passo da execução
 
 ![Tabela de passo a passo da execução no dashboard](docs/imagens/tabela-runtime.png)
 
 A tabela ao vivo detalha cada evento na ordem em que chega ao `observer`, exibindo `processo`, `tipo` (colorido), `descrição`, `msg_id`, transição de `L antes→depois`, `V antes→depois` e `transferência`:
-- **Primeira transferência (`t-c0cb`, estado inicial zerado):** reproduz fielmente a [execução de referência](#execução-de-referência-saída-esperada) do cenário `sucesso`, começando em `[0,0,0]→[1,0,0]` (`T#1`), fazendo o multicast com o mesmo `msg_id` (`60e278`) para `antifraude` e `contas`, recebendo primeiro `ReservaConcluida` (`[2,0,0]→[3,0,3]`) e depois `AnaliseConcluida` (`[3,0,3]→[4,3,3]`), até a efetivação final em `contas` (`L: 10→11`, `V: [6,3,4]→[6,3,5]`).
-- **Segunda transferência (`t-b9f1`):** mostra a continuidade dos relógios em memória entre transferências consecutivas (sem reset), partindo do estado acumulado (`L: 9→10`, `V: [6,3,3]→[7,3,3]`).
+- **Primeira transferência (`t-d3fcacf6eff6`, estado inicial zerado):** reproduz a [execução de referência](#execução-de-referência-saída-esperada) do cenário `sucesso`, começando em `[0,0,0]→[1,0,0]` (`T#1`), fazendo o multicast com o mesmo `msg_id` (`29dfb7`) para `antifraude` e `contas`, recebendo primeiro `ReservaConcluida` (`[2,0,0]→[3,0,3]`) e depois `AnaliseConcluida` (`[3,0,3]→[4,3,3]`), até a efetivação final em `contas` (`L: 10→11`, `V: [6,3,4]→[6,3,5]`).
+- **Segunda transferência (`t-f966acd37fd7`):** mostra a continuidade dos relógios em memória entre transferências consecutivas (sem reset), partindo do estado acumulado (`L: 9→10`, `V: [6,3,3]→[7,3,3]`).
 
 ---
 
@@ -336,7 +349,7 @@ O script faz duas etapas:
 
 Para gerar um fluxo contínuo de transferências aleatórias entre `A`, `B` e `C` (exercitando aprovações, suspeitas de fraude e saldo insuficiente pelo mesmo fluxo normal):
 
-- **Via dashboard:** use o toggle do gerador, configurando **intervalo**, **duração** (obrigatória, respeitando o teto configurado) e acompanhando a **contagem regressiva**.
+- **Via dashboard:** use o toggle do gerador, configurando **intervalo**, **duração** (obrigatória, até `GERADOR_DURACAO_MAX`, padrão `300` s) e acompanhando a **contagem regressiva**.
 - **Via API (`transferencias` em `:8000`):**
   ```bash
   # Ligar por 60 segundos com intervalo entre 1 e 3 segundos
@@ -353,7 +366,10 @@ Para gerar um fluxo contínuo de transferências aleatórias entre `A`, `B` e `C
     -d '{"ligado": false}'
   ```
 
+- `intervalo` usa o formato `min-max` em segundos, com `0.1 <= min <= max` (ex.: `1-3`); fora disso a API responde `422`.
 - O gerador começa **desligado por padrão** e **desliga sozinho** ao final da `duracao`.
+- Pedir para ligar um gerador que já está ligado devolve `409` e não reinicia a rodada em andamento: desligue antes para mudar intervalo ou duração.
+- O dashboard não fala direto com a porta `8000`: o `observer` repassa `GET`/`POST /gerador` ao `transferencias`.
 
 > **Aviso sobre reprodutibilidade:** depois de ligar o gerador, os valores exatos de `L`, `V` e saldos da [execução de referência](#execução-de-referência-saída-esperada) **deixam de valer até o próximo `reset`** (as relações estruturais `→` e `∥` dentro de cada transferência continuam válidas).
 
@@ -368,4 +384,11 @@ pip install -r requirements-dev.txt
 python -m pytest -v
 ```
 
-Os testes cobrem as fórmulas dos relógios de Lamport e Vetorial, `compare`, concorrência com múltiplas threads, a execução de referência nas duas ordens de chegada em `transferencias`, o fluxo completo das regras de negócio, os endpoints/store do `observer` e o layout JS do diagrama.
+Os testes cobrem:
+- as fórmulas dos relógios de Lamport e Vetorial, `compare` e concorrência com múltiplas threads;
+- a execução de referência nas duas ordens de chegada em `transferencias` e o fluxo completo das regras de negócio;
+- a API do `transferencias` e o gerador automático (validação, teto de duração, `409` ao religar, desligamento no fim da duração);
+- os endpoints, o store e os repasses HTTP do `observer`;
+- o JavaScript do dashboard: layout do diagrama, exploração causal, toggle do gerador, paridade entre o `compare` do Python e o do JS, e validade do script da página.
+
+Os testes de JavaScript rodam com o `node` e são **pulados** (aparecem como `skipped`) quando ele não está instalado.
