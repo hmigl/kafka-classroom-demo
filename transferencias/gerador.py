@@ -20,9 +20,11 @@ class Gerador:
         self._fim = None
         self.disparos = 0
 
-    def ligar(self, intervalo: tuple[float, float], duracao: float):
+    def ligar(self, intervalo: tuple[float, float], duracao: float, substituir: bool = True) -> bool:
         parar = threading.Event()
         with self._trava:
+            if not substituir and self._parar is not None:
+                return False
             self._encerrar(self._parar)
             self._parar = parar
             self._intervalo = intervalo
@@ -31,6 +33,7 @@ class Gerador:
             self.disparos = 0
             fim = self._fim
         threading.Thread(target=self._rodar, args=(parar, intervalo, fim), daemon=True).start()
+        return True
 
     def desligar(self):
         with self._trava:

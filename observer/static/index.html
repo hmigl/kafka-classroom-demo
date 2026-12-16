@@ -23,6 +23,11 @@
   #form-transferencia label { display: flex; align-items: center; gap: 4px; font-size: 13px; }
   #form-transferencia select, #form-transferencia input { font: inherit; padding: 3px 6px; }
   #form-transferencia input[type="number"] { width: 88px; }
+  #form-gerador { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  #form-gerador label { display: flex; align-items: center; gap: 4px; font-size: 13px; }
+  #form-gerador input { font: inherit; padding: 3px 6px; width: 64px; }
+  #gerador-estado, #gerador-contagem { font-size: 13px; opacity: .8; font-variant-numeric: tabular-nums; }
+  #gerador-estado.ligado { color: var(--envio); opacity: 1; }
   .feedback { width: 100%; font-size: 13px; margin: 0; min-height: 1.2em; }
   .feedback:empty { display: none; }
   .feedback.ok { color: var(--recebimento); }
@@ -103,6 +108,18 @@
     </label>
     <button type="submit">enviar</button>
   </form>
+  <form id="form-gerador" novalidate>
+    <span class="grupo-titulo">Gerador</span>
+    <label>intervalo (s)
+      <input type="text" name="intervalo" id="gerador-intervalo" value="1-3" inputmode="decimal">
+    </label>
+    <label>duração (s)
+      <input type="text" name="duracao" id="gerador-duracao" value="60" inputmode="decimal">
+    </label>
+    <button type="submit" id="gerador-botao" disabled>ligar</button>
+    <span id="gerador-estado" role="status" aria-live="polite">consultando…</span>
+    <span id="gerador-contagem" aria-live="off"></span>
+  </form>
   <p id="feedback-ok" class="feedback ok" role="status" aria-live="polite"></p>
   <p id="feedback-erro" class="feedback erro" role="alert" aria-live="assertive"></p>
 </section>
@@ -135,6 +152,7 @@
 <script src="/static/layout.js"></script>
 <script src="/static/causal.js"></script>
 <script src="/static/diagrama.js"></script>
+<script src="/static/gerador.js"></script>
 <script>
 const corpo = document.getElementById("corpo");
 const vazio = document.getElementById("vazio");
@@ -477,6 +495,99 @@ document.getElementById("form-transferencia").onsubmit = async (ev) => {
     botao.disabled = false;
   }
 };
+
+const formGerador = document.getElementById("form-gerador");
+const botaoGerador = document.getElementById("gerador-botao");
+const estadoGerador = document.getElementById("gerador-estado");
+const contagemGerador = document.getElementById("gerador-contagem");
+const gerador = { estado: null, sincronizadoEm: 0, pendentes: 0, controle: Gerador.controle() };
+const TEMPO_LIMITE_GERADOR_MS = 8000;
+
+async function chamarGerador(metodo, dados) {
+  let resp;
+  try {
+    resp = await fetch("/gerador", {
+      method: metodo,
+      headers: { "Content-Type": "application/json" },
+      body: dados === undefined ? undefined : JSON.stringify(dados),
+      signal: AbortSignal.timeout(TEMPO_LIMITE_GERADOR_MS),
+    });
+  } catch (err) {
+    throw new Error(`Não foi possível conectar a /gerador (${err.message})`);
+  }
+  let json = null;
+  try {
+    json = await resp.json();
+  } catch (_) {}
+  if (!resp.ok) throw new Error(Gerador.mensagemErro(formatarErroApi(resp.status, json)));
+  return json;
+}
+
+function aplicarGerador(estadoAtual) {
+  gerador.estado = estadoAtual;
+  gerador.sincronizadoEm = performance.now();
+  desenharGerador();
+}
+
+function desenharGerador() {
+  const restante = Gerador.restante(gerador.estado, gerador.sincronizadoEm, performance.now());
+  const ligado = Boolean(gerador.estado?.ligado);
+  const podeAlternar = gerador.controle.podeAlternar(gerador.estado);
+  const situacao = Gerador.situacao(gerador.estado);
+  if (estadoGerador.textContent !== situacao) estadoGerador.textContent = situacao;
+  contagemGerador.textContent = Gerador.contagem(gerador.estado, restante);
+  estadoGerador.className = ligado ? "ligado" : "";
+  botaoGerador.textContent = ligado ? "desligar" : "ligar";
+  botaoGerador.disabled = !podeAlternar;
+  for (const campo of formGerador.querySelectorAll("input")) campo.disabled = ligado || !podeAlternar;
+  if (ligado && restante === 0) sincronizarGerador();
+}
+
+async function sincronizarGerador({ forcar = false } = {}) {
+  if (gerador.pendentes > 0 && !forcar) return;
+  gerador.pendentes += 1;
+  const consulta = gerador.controle.iniciarConsulta();
+  let estadoAtual = null;
+  try {
+    estadoAtual = await chamarGerador("GET");
+  } catch (_) {}
+  gerador.pendentes -= 1;
+  if (!gerador.controle.aceitar(consulta)) return;
+  if (estadoAtual) {
+    gerador.controle.registrarSucesso();
+    aplicarGerador(estadoAtual);
+  } else if (gerador.controle.registrarFalha() || !gerador.estado) {
+    aplicarGerador(null);
+  }
+}
+
+formGerador.onsubmit = async (ev) => {
+  ev.preventDefault();
+  if (!gerador.controle.podeAlternar(gerador.estado)) return;
+  const ligar = !gerador.estado.ligado;
+  const dados = Gerador.pedido(ligar, {
+    intervalo: formGerador.elements.intervalo.value,
+    duracao: formGerador.elements.duracao.value,
+  });
+  gerador.controle.iniciarEnvio();
+  desenharGerador();
+  try {
+    const estadoAtual = await chamarGerador("POST", dados);
+    if (estadoAtual) aplicarGerador(estadoAtual);
+    const duracao = estadoAtual?.duracao ?? dados.duracao;
+    mostrarFeedback(ligar ? `Gerador ligado por ${duracao} s.` : "Gerador desligado.", "ok");
+  } catch (err) {
+    mostrarFeedback(`Erro no gerador: ${err.message}`, "erro");
+  } finally {
+    gerador.controle.concluirEnvio();
+    desenharGerador();
+    sincronizarGerador({ forcar: true });
+  }
+};
+
+setInterval(desenharGerador, 1000);
+setInterval(sincronizarGerador, 5000);
+sincronizarGerador();
 
 conectar();
 carregar();

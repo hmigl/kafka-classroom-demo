@@ -127,6 +127,27 @@ def test_post_liga_e_get_devolve_estado_e_restante(api):
     assert 59 <= estado["restante"] <= 60
 
 
+def test_ligar_de_novo_um_gerador_ligado_e_recusado_sem_reiniciar(api):
+    c, g, _ = api
+    c.post("/gerador", json={"ligado": True, "intervalo": "1-3", "duracao": 60})
+    g.disparos = 5
+    r = c.post("/gerador", json={"ligado": True, "intervalo": "2-4", "duracao": 30})
+    assert r.status_code == 409
+    assert "já está ligado" in r.json()["detail"]
+    estado = c.get("/gerador").json()
+    assert estado["intervalo"] == "1-3" and estado["duracao"] == 60 and estado["disparos"] == 5
+
+
+def test_ligar_sem_substituir_so_liga_quando_desligado():
+    g = Gerador(Coletor())
+    assert g.ligar((10, 10), duracao=60, substituir=False) is True
+    assert g.ligar((20, 20), duracao=30, substituir=False) is False
+    assert g.estado()["intervalo"] == "10-10"
+    g.desligar()
+    assert g.ligar((20, 20), duracao=30, substituir=False) is True
+    g.desligar()
+
+
 def test_post_desliga(api):
     c, g, _ = api
     c.post("/gerador", json={"ligado": True, "duracao": 60})

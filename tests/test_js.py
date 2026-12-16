@@ -17,6 +17,12 @@ def test_layout_do_diagrama():
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="node não instalado")
+def test_toggle_do_gerador():
+    r = subprocess.run(["node", "--test", "tests/js/gerador.test.mjs"], cwd=RAIZ, capture_output=True, encoding="utf-8")
+    assert r.returncode == 0, r.stdout + r.stderr
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node não instalado")
 def test_causal_do_diagrama():
     r = subprocess.run(["node", "--test", "tests/js/causal.test.mjs"], cwd=RAIZ, capture_output=True, encoding="utf-8")
     assert r.returncode == 0, r.stdout + r.stderr
