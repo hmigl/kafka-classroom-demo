@@ -1,4 +1,5 @@
 """O observador não participa do algoritmo: não tem relógio nem posição no vetor (ADR 0004)."""
+import http.client
 import json
 import os
 import queue
@@ -16,6 +17,7 @@ from starlette.concurrency import run_in_threadpool
 ESTATICO = Path(__file__).parent / "static"
 TRANSFERENCIAS_URL = os.getenv("TRANSFERENCIAS_URL", "http://transferencias:8000/transferencias")
 GERADOR_URL = os.getenv("GERADOR_URL", "http://transferencias:8000/gerador")
+FALHAS_DO_SERVICO = (OSError, http.client.HTTPException, ValueError)
 
 
 def _requisitar(url: str, metodo: str, corpo: bytes | None) -> tuple[int, bytes]:
@@ -94,28 +96,24 @@ def criar_app(store, consumir=None, encaminhar=encaminhar_http,
         store.limpar()
         return {"status": "limpo"}
 
-    @app.post("/transferencias")
-    async def transferencias(request: Request):
+    def _repassar(chamada, *args):
         try:
-            status, corpo = await run_in_threadpool(encaminhar, await request.body())
-        except OSError as erro:
-            return JSONResponse({"detail": f"serviço transferencias indisponível ({erro})"}, status_code=502)
-        return Response(corpo, status_code=status, media_type="application/json")
-
-    def _repassar_gerador(metodo, corpo=None):
-        try:
-            status, resposta = encaminhar_gerador(metodo, corpo)
-        except OSError as erro:
+            status, resposta = chamada(*args)
+        except FALHAS_DO_SERVICO as erro:
             return JSONResponse({"detail": f"serviço transferencias indisponível ({erro})"}, status_code=502)
         return Response(resposta, status_code=status, media_type="application/json")
 
+    @app.post("/transferencias")
+    async def transferencias(request: Request):
+        return await run_in_threadpool(_repassar, encaminhar, await request.body())
+
     @app.get("/gerador")
     def estado_gerador():
-        return _repassar_gerador("GET")
+        return _repassar(encaminhar_gerador, "GET", None)
 
     @app.post("/gerador")
     async def configurar_gerador(request: Request):
-        return await run_in_threadpool(_repassar_gerador, "POST", await request.body())
+        return await run_in_threadpool(_repassar, encaminhar_gerador, "POST", await request.body())
 
     @app.get("/")
     def dashboard():

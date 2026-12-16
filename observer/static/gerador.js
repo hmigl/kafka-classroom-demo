@@ -22,21 +22,32 @@
   function pedido(ligar, { intervalo, duracao }) {
     if (!ligar) return { ligado: false };
     const texto = String(duracao).trim();
-    return { ligado: true, intervalo: String(intervalo).trim(), duracao: texto === "" ? null : Number(texto) };
+    const numero = Number(texto);
+    const valor = texto === "" ? null : Number.isFinite(numero) ? numero : texto;
+    return { ligado: true, intervalo: String(intervalo).trim(), duracao: valor };
   }
 
   function mensagemErro(texto) {
     return String(texto).replace(/Value error, /g, "");
   }
 
-  function controle() {
+  function controle(limiteFalhas = 3) {
     let envios = 0;
     let enviando = false;
+    let consultas = 0;
+    let aplicada = 0;
+    let falhas = 0;
     return {
       iniciarEnvio() { envios += 1; enviando = true; },
       concluirEnvio() { enviando = false; },
-      marca() { return envios; },
-      consultaValida(marca) { return !enviando && marca === envios; },
+      iniciarConsulta() { consultas += 1; return { envios, numero: consultas, duranteEnvio: enviando }; },
+      aceitar(consulta) {
+        if (enviando || consulta.duranteEnvio || consulta.envios !== envios || consulta.numero <= aplicada) return false;
+        aplicada = consulta.numero;
+        return true;
+      },
+      registrarFalha() { falhas += 1; return falhas >= limiteFalhas; },
+      registrarSucesso() { falhas = 0; },
       podeAlternar(estado) { return Boolean(estado) && !enviando; },
     };
   }

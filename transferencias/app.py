@@ -6,7 +6,7 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
 from typing import Literal
 
-from fastapi import BackgroundTasks, FastAPI
+from fastapi import BackgroundTasks, FastAPI, HTTPException
 from pydantic import BaseModel, Field, model_validator
 
 from common.kafka_io import consumir, criar_processo
@@ -107,7 +107,8 @@ class GeradorIn(BaseModel):
 @app.post("/gerador")
 def configurar_gerador(body: GeradorIn):
     if body.ligado:
-        gerador.ligar(parse_faixa(body.intervalo), body.duracao)
+        if not gerador.ligar(parse_faixa(body.intervalo), body.duracao, substituir=False):
+            raise HTTPException(409, "o gerador já está ligado; desligue antes de ligar de novo")
     else:
         gerador.desligar()
     return gerador.estado()

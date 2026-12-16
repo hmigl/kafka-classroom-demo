@@ -114,10 +114,10 @@
       <input type="text" name="intervalo" id="gerador-intervalo" value="1-3" inputmode="decimal">
     </label>
     <label>duração (s)
-      <input type="number" name="duracao" id="gerador-duracao" min="1" step="any" value="60">
+      <input type="text" name="duracao" id="gerador-duracao" value="60" inputmode="decimal">
     </label>
     <button type="submit" id="gerador-botao" disabled>ligar</button>
-    <span id="gerador-estado" role="status" aria-live="polite">desligado</span>
+    <span id="gerador-estado" role="status" aria-live="polite">consultando…</span>
     <span id="gerador-contagem" aria-live="off"></span>
   </form>
   <p id="feedback-ok" class="feedback ok" role="status" aria-live="polite"></p>
@@ -500,7 +500,8 @@ const formGerador = document.getElementById("form-gerador");
 const botaoGerador = document.getElementById("gerador-botao");
 const estadoGerador = document.getElementById("gerador-estado");
 const contagemGerador = document.getElementById("gerador-contagem");
-const gerador = { estado: null, sincronizadoEm: 0, sincronizando: false, controle: Gerador.controle() };
+const gerador = { estado: null, sincronizadoEm: 0, pendentes: 0, controle: Gerador.controle() };
+const TEMPO_LIMITE_GERADOR_MS = 8000;
 
 async function chamarGerador(metodo, dados) {
   let resp;
@@ -509,6 +510,7 @@ async function chamarGerador(metodo, dados) {
       method: metodo,
       headers: { "Content-Type": "application/json" },
       body: dados === undefined ? undefined : JSON.stringify(dados),
+      signal: AbortSignal.timeout(TEMPO_LIMITE_GERADOR_MS),
     });
   } catch (err) {
     throw new Error(`Não foi possível conectar a /gerador (${err.message})`);
@@ -530,26 +532,33 @@ function aplicarGerador(estadoAtual) {
 function desenharGerador() {
   const restante = Gerador.restante(gerador.estado, gerador.sincronizadoEm, performance.now());
   const ligado = Boolean(gerador.estado?.ligado);
+  const podeAlternar = gerador.controle.podeAlternar(gerador.estado);
   const situacao = Gerador.situacao(gerador.estado);
   if (estadoGerador.textContent !== situacao) estadoGerador.textContent = situacao;
   contagemGerador.textContent = Gerador.contagem(gerador.estado, restante);
   estadoGerador.className = ligado ? "ligado" : "";
   botaoGerador.textContent = ligado ? "desligar" : "ligar";
-  botaoGerador.disabled = !gerador.controle.podeAlternar(gerador.estado);
-  for (const campo of formGerador.querySelectorAll("input")) campo.disabled = ligado;
+  botaoGerador.disabled = !podeAlternar;
+  for (const campo of formGerador.querySelectorAll("input")) campo.disabled = ligado || !podeAlternar;
   if (ligado && restante === 0) sincronizarGerador();
 }
 
-async function sincronizarGerador() {
-  if (gerador.sincronizando) return;
-  gerador.sincronizando = true;
-  const marca = gerador.controle.marca();
+async function sincronizarGerador({ forcar = false } = {}) {
+  if (gerador.pendentes > 0 && !forcar) return;
+  gerador.pendentes += 1;
+  const consulta = gerador.controle.iniciarConsulta();
   let estadoAtual = null;
   try {
     estadoAtual = await chamarGerador("GET");
   } catch (_) {}
-  gerador.sincronizando = false;
-  if (gerador.controle.consultaValida(marca)) aplicarGerador(estadoAtual);
+  gerador.pendentes -= 1;
+  if (!gerador.controle.aceitar(consulta)) return;
+  if (estadoAtual) {
+    gerador.controle.registrarSucesso();
+    aplicarGerador(estadoAtual);
+  } else if (gerador.controle.registrarFalha() || !gerador.estado) {
+    aplicarGerador(null);
+  }
 }
 
 formGerador.onsubmit = async (ev) => {
@@ -563,13 +572,15 @@ formGerador.onsubmit = async (ev) => {
   gerador.controle.iniciarEnvio();
   desenharGerador();
   try {
-    aplicarGerador(await chamarGerador("POST", dados));
-    mostrarFeedback(ligar ? `Gerador ligado por ${dados.duracao} s.` : "Gerador desligado.", "ok");
+    const estadoAtual = await chamarGerador("POST", dados);
+    aplicarGerador(estadoAtual);
+    mostrarFeedback(ligar ? `Gerador ligado por ${estadoAtual.duracao} s.` : "Gerador desligado.", "ok");
   } catch (err) {
     mostrarFeedback(`Erro no gerador: ${err.message}`, "erro");
   } finally {
     gerador.controle.concluirEnvio();
     desenharGerador();
+    sincronizarGerador({ forcar: true });
   }
 };
 

@@ -1,3 +1,4 @@
+import http.client
 import json
 import queue
 import threading
@@ -178,6 +179,19 @@ def test_gerador_fora_do_ar_vira_502(tmp_path, metodo):
     up = _UpstreamGerador(erro=OSError("connection refused"))
     with TestClient(criar_app(EventStore(tmp_path / "e.jsonl"), encaminhar_gerador=up)) as c:
         r = c.get("/gerador") if metodo == "get" else c.post("/gerador", json={"ligado": False})
+    assert r.status_code == 502
+    assert "transferencias" in r.json()["detail"]
+
+
+@pytest.mark.parametrize("erro", [http.client.IncompleteRead(b""), http.client.BadStatusLine("x"),
+                                  http.client.RemoteDisconnected("fechou"), ValueError("unknown url type")])
+@pytest.mark.parametrize("rota,parametro", [("/transferencias", "encaminhar"), ("/gerador", "encaminhar_gerador")])
+def test_qualquer_falha_do_servico_vira_502_em_json(tmp_path, erro, rota, parametro):
+    def falha(*_):
+        raise erro
+
+    with TestClient(criar_app(EventStore(tmp_path / "e.jsonl"), **{parametro: falha})) as c:
+        r = c.post(rota, json={})
     assert r.status_code == 502
     assert "transferencias" in r.json()["detail"]
 

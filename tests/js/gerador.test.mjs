@@ -35,19 +35,39 @@ test("contagem arredonda o restante para cima e mostra os disparos só com o ger
 
 test("consulta iniciada antes de um envio é descartada", () => {
   const c = Gerador.controle();
-  const marca = c.marca();
+  const consulta = c.iniciarConsulta();
   c.iniciarEnvio();
   c.concluirEnvio();
-  assert.equal(c.consultaValida(marca), false);
-  assert.equal(c.consultaValida(c.marca()), true);
+  assert.equal(c.aceitar(consulta), false);
+  assert.equal(c.aceitar(c.iniciarConsulta()), true);
 });
 
-test("consulta que termina durante um envio é descartada", () => {
+test("consulta que começa ou termina durante um envio é descartada", () => {
   const c = Gerador.controle();
-  const marca = c.marca();
+  const antes = c.iniciarConsulta();
   c.iniciarEnvio();
-  assert.equal(c.consultaValida(marca), false);
-  assert.equal(c.consultaValida(c.marca()), false);
+  const durante = c.iniciarConsulta();
+  assert.equal(c.aceitar(antes), false);
+  c.concluirEnvio();
+  assert.equal(c.aceitar(durante), false);
+});
+
+test("resposta de uma consulta mais antiga não sobrescreve a de uma mais nova", () => {
+  const c = Gerador.controle();
+  const primeira = c.iniciarConsulta();
+  const segunda = c.iniciarConsulta();
+  assert.equal(c.aceitar(segunda), true);
+  assert.equal(c.aceitar(primeira), false);
+});
+
+test("só declara indisponível depois de falhas seguidas", () => {
+  const c = Gerador.controle(3);
+  assert.equal(c.registrarFalha(), false);
+  assert.equal(c.registrarFalha(), false);
+  c.registrarSucesso();
+  assert.equal(c.registrarFalha(), false);
+  assert.equal(c.registrarFalha(), false);
+  assert.equal(c.registrarFalha(), true);
 });
 
 test("só dá para alternar com o estado conhecido e sem envio em andamento", () => {
@@ -60,9 +80,11 @@ test("só dá para alternar com o estado conhecido e sem envio em andamento", ()
   assert.equal(c.podeAlternar(ligado), true);
 });
 
-test("pedido para ligar envia intervalo e duração numérica; vazio vira null para o servidor recusar", () => {
+test("pedido para ligar envia duração numérica; vazio vira null e texto inválido segue cru para o servidor recusar", () => {
   assert.deepEqual(Gerador.pedido(true, { intervalo: " 1-3 ", duracao: "60" }), { ligado: true, intervalo: "1-3", duracao: 60 });
   assert.deepEqual(Gerador.pedido(true, { intervalo: "1-3", duracao: " " }), { ligado: true, intervalo: "1-3", duracao: null });
+  assert.deepEqual(Gerador.pedido(true, { intervalo: "1-3", duracao: "1e999" }), { ligado: true, intervalo: "1-3", duracao: "1e999" });
+  assert.deepEqual(Gerador.pedido(true, { intervalo: "1-3", duracao: "abc" }), { ligado: true, intervalo: "1-3", duracao: "abc" });
 });
 
 test("pedido para desligar não leva parâmetros", () => {
