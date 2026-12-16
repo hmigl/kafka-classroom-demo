@@ -122,3 +122,14 @@ test("filtro destacar transferência esmaece eventos de outras transferências e
   assert.equal(dPar.esmaecidos.has(Causal.chave(outra)), true);
   assert.deepEqual(Causal.transferenciasUnicas(todos), ["t-ref", "t-outra"]);
 });
+
+test("vetores iguais (ex.: entrega duplicada com outro ts_fisico) não caem em concorrente", () => {
+  const a2 = referencia.find(e => e.evento_id === "antifraude:2");
+  const duplicado = { ...a2, ts_fisico: "2026-12-15T14:00:59.000Z" };
+  const todos = [...referencia, duplicado];
+
+  const d = Causal.estadoDestaque(todos, { selecionados: [Causal.chave(a2)] });
+  assert.equal(d.papeis.get(Causal.chave(duplicado)), "igual");
+  assert.equal(d.esmaecidos.has(Causal.chave(duplicado)), false);
+  assert.deepEqual(d.contagens, { passado: 3, futuro: 7, concorrente: 3 });
+});

@@ -17,6 +17,8 @@ const Diagrama = (() => {
     fimFixo: null,
     lamport: false,
     agendado: false,
+    sujoNotificacao: false,
+    precisaOrdenar: false,
     selecionados: [],
     transferenciaId: null,
   };
@@ -36,14 +38,18 @@ const Diagrama = (() => {
     });
   }
 
-  function notificar() {
+  function notificar(destaque = destaqueAtual()) {
     if (ctl && typeof ctl.onMudanca === "function") {
-      ctl.onMudanca(destaqueAtual(), Causal.transferenciasUnicas(eventos), estado.transferenciaId);
+      ctl.onMudanca(destaque, Causal.transferenciasUnicas(eventos), estado.transferenciaId);
     }
   }
 
   function desenhar() {
     estado.agendado = false;
+    if (estado.precisaOrdenar) {
+      eventos.sort((a, b) => Date.parse(a.ts_fisico) - Date.parse(b.ts_fisico));
+      estado.precisaOrdenar = false;
+    }
     const agora = Date.now();
     const j = Layout.janela({ agora, segundos: estado.segundos, fimFixo: estado.fimFixo });
     const largura = Math.max(caixa.clientWidth, 500);
@@ -52,6 +58,10 @@ const Diagrama = (() => {
       ? { modo: "lamport", margem: MARGEM_ESQ, passo: PASSO_LAMPORT }
       : { modo: "fisico", janela: j, largura: areaUtil, margem: MARGEM_ESQ });
     const destaque = destaqueAtual();
+    if (estado.sujoNotificacao) {
+      estado.sujoNotificacao = false;
+      notificar(destaque);
+    }
 
     const maxX = nos.reduce((m, n) => Math.max(m, n.x), 0);
     const larguraSvg = estado.lamport ? Math.max(largura, maxX + MARGEM_DIR) : largura;
@@ -159,7 +169,8 @@ const Diagrama = (() => {
       : `${new Date(j.ini).toLocaleTimeString("pt-BR")} – ${new Date(j.fim).toLocaleTimeString("pt-BR")}` + (pausado ? " · pausado" : " · ao vivo");
   }
 
-  function agendar() {
+  function agendar(notificarDepois = false) {
+    if (notificarDepois) estado.sujoNotificacao = true;
     if (estado.agendado) return;
     estado.agendado = true;
     requestAnimationFrame(desenhar);
@@ -167,22 +178,19 @@ const Diagrama = (() => {
 
   function selecionar(chave) {
     estado.selecionados = Causal.proximoEstadoSelecao(estado.selecionados, chave);
-    notificar();
-    agendar();
+    agendar(true);
   }
 
   function limparSelecao() {
     if (!estado.selecionados.length) return;
     estado.selecionados = [];
-    notificar();
-    agendar();
+    agendar(true);
   }
 
   function filtrarTransferencia(id, { limparSelecao: limpar = false } = {}) {
     estado.transferenciaId = id || null;
     if (limpar) estado.selecionados = [];
-    notificar();
-    agendar();
+    agendar(true);
   }
 
   function init(elementos) {
@@ -211,25 +219,23 @@ const Diagrama = (() => {
     document.addEventListener("keydown", ev => {
       if (ev.key === "Escape") limparSelecao();
     });
-    window.addEventListener("resize", agendar);
+    window.addEventListener("resize", () => agendar());
     setInterval(() => { if (estado.fimFixo === null && !estado.lamport) agendar(); }, 500);
-    notificar();
-    agendar();
+    agendar(true);
   }
 
   function adicionar(e) {
     eventos.push(e);
-    eventos.sort((a, b) => Date.parse(a.ts_fisico) - Date.parse(b.ts_fisico));
-    notificar();
-    agendar();
+    estado.precisaOrdenar = true;
+    agendar(true);
   }
 
   function zerar() {
     eventos.length = 0;
+    estado.precisaOrdenar = false;
     estado.selecionados = [];
     estado.transferenciaId = null;
-    notificar();
-    agendar();
+    agendar(true);
   }
 
   return { init, adicionar, zerar, selecionar, limparSelecao, filtrarTransferencia, destaqueAtual, _eventos: eventos };

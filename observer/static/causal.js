@@ -57,6 +57,7 @@
       const rel = comparar(e.vetor_depois, alvo.vetor_depois);
       if (rel === "→") papeis.set(k, "passado");
       else if (rel === "←") papeis.set(k, "futuro");
+      else if (rel === "=") papeis.set(k, "igual");
       else papeis.set(k, "concorrente");
     }
     return papeis;
@@ -87,7 +88,10 @@
       for (const [k, papel] of mapa.entries()) {
         papeis.set(k, papel);
         if (papel === "concorrente") esmaecidos.add(k);
-        if (papel !== "selecionado" && (!filtroAtivo || porChave.get(k).transferencia_id === transferenciaId)) {
+        if (
+          (papel === "passado" || papel === "futuro" || papel === "concorrente") &&
+          (!filtroAtivo || porChave.get(k).transferencia_id === transferenciaId)
+        ) {
           contagens[papel] += 1;
         }
       }

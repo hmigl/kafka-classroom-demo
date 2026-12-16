@@ -12,13 +12,13 @@ RAIZ = Path(__file__).parent.parent
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="node não instalado")
 def test_layout_do_diagrama():
-    r = subprocess.run(["node", "--test", "tests/js/layout.test.mjs"], cwd=RAIZ, capture_output=True, text=True)
+    r = subprocess.run(["node", "--test", "tests/js/layout.test.mjs"], cwd=RAIZ, capture_output=True, encoding="utf-8")
     assert r.returncode == 0, r.stdout + r.stderr
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="node não instalado")
 def test_causal_do_diagrama():
-    r = subprocess.run(["node", "--test", "tests/js/causal.test.mjs"], cwd=RAIZ, capture_output=True, text=True)
+    r = subprocess.run(["node", "--test", "tests/js/causal.test.mjs"], cwd=RAIZ, capture_output=True, encoding="utf-8")
     assert r.returncode == 0, r.stdout + r.stderr
 
 
@@ -39,7 +39,7 @@ def test_paridade_compare_python_e_js():
         "const casos = JSON.parse(process.argv[1]);"
         "console.log(JSON.stringify(casos.map(([a, b]) => C.comparar(a, b))));"
     )
-    r = subprocess.run(["node", "-e", script, json.dumps(casos)], cwd=RAIZ, capture_output=True, text=True)
+    r = subprocess.run(["node", "-e", script, json.dumps(casos)], cwd=RAIZ, capture_output=True, encoding="utf-8")
     assert r.returncode == 0, r.stdout + r.stderr
     resultados_js = json.loads(r.stdout)
     resultados_py = [compare(a, b) for a, b in casos]

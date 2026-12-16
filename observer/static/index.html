@@ -160,33 +160,60 @@ const chip = (cor, texto) => {
   return h("span", { className: "chip" }, i, texto);
 };
 
+let ultimasTransferencias = null;
+let tabelaDestacada = false;
+let assinaturaPainel = "";
+let contadoresPainel = null;
+
 function atualizarFiltroOpcoes(transferencias, selecionada) {
-  const atual = selecionada || "";
-  const opcoes = [h("option", { value: "" }, "todas")];
-  for (const id of transferencias) opcoes.push(h("option", { value: id }, id));
-  filtroTransferencia.replaceChildren(...opcoes);
-  filtroTransferencia.value = transferencias.includes(atual) ? atual : "";
+  const chaveLista = transferencias.join("\0");
+  if (chaveLista !== ultimasTransferencias) {
+    ultimasTransferencias = chaveLista;
+    const opcoes = [h("option", { value: "" }, "todas")];
+    for (const id of transferencias) opcoes.push(h("option", { value: id }, id));
+    filtroTransferencia.replaceChildren(...opcoes);
+  }
+  const desejada = selecionada && transferencias.includes(selecionada) ? selecionada : "";
+  if (filtroTransferencia.value !== desejada) {
+    filtroTransferencia.value = desejada;
+  }
 }
 
 function sincronizarTabela(destaque) {
+  if (!destaque.ativo && !tabelaDestacada) return;
   for (const tr of corpo.children) {
     const k = tr.dataset.chave;
     const base = tr.dataset.tipo;
     const papel = destaque.papeis.get(k);
     const esmaecido = destaque.esmaecidos.has(k);
-    tr.className = base + (papel ? ` papel-${papel}` : "") + (esmaecido ? " esmaecido" : "");
+    const classe = base + (papel ? ` papel-${papel}` : "") + (esmaecido ? " esmaecido" : "");
+    if (tr.className !== classe) tr.className = classe;
   }
+  tabelaDestacada = destaque.ativo;
 }
 
 function renderizarPainel(destaque) {
   if (!destaque.alvo && !destaque.comparacao) {
-    painel.hidden = true;
-    painel.replaceChildren();
+    if (!painel.hidden) {
+      painel.hidden = true;
+      painel.replaceChildren();
+    }
+    assinaturaPainel = "";
+    contadoresPainel = null;
     return;
   }
   painel.hidden = false;
   if (destaque.alvo) {
     const a = destaque.alvo;
+    const c = destaque.contagens;
+    const assinatura = "1:" + Causal.chave(a);
+    if (assinaturaPainel === assinatura && contadoresPainel) {
+      contadoresPainel.passado.textContent = `passado causal: ${c.passado}`;
+      contadoresPainel.futuro.textContent = `futuro causal: ${c.futuro}`;
+      contadoresPainel.concorrente.textContent = `concorrentes (esmaecidos): ${c.concorrente}`;
+      return;
+    }
+    assinaturaPainel = assinatura;
     const acoes = h("div", { className: "painel-acoes" });
     if (a.transferencia_id) {
       acoes.append(h("button", {
@@ -203,11 +230,14 @@ function renderizarPainel(destaque) {
       ),
       acoes,
     );
-    const c = destaque.contagens;
+    const txtPassado = h("span", {}, `passado causal: ${c.passado}`);
+    const txtFuturo = h("span", {}, `futuro causal: ${c.futuro}`);
+    const txtConcorrente = h("span", {}, `concorrentes (esmaecidos): ${c.concorrente}`);
+    contadoresPainel = { passado: txtPassado, futuro: txtFuturo, concorrente: txtConcorrente };
     const resumo = h("div", { className: "painel-resumo" },
-      chip("var(--passado)", `passado causal: ${c.passado}`),
-      chip("var(--futuro)", `futuro causal: ${c.futuro}`),
-      h("span", {}, `concorrentes (esmaecidos): ${c.concorrente}`),
+      chip("var(--passado)", txtPassado),
+      chip("var(--futuro)", txtFuturo),
+      txtConcorrente,
       h("span", { className: "comp-nota" }, "Clique em outro evento para comparar os vetores."),
     );
     painel.replaceChildren(topo, resumo);
@@ -215,6 +245,10 @@ function renderizarPainel(destaque) {
   }
 
   const { a, b, relacao, posicoes } = destaque.comparacao;
+  const assinatura = `2:${Causal.chave(a)}|${Causal.chave(b)}`;
+  if (assinaturaPainel === assinatura) return;
+  assinaturaPainel = assinatura;
+  contadoresPainel = null;
   const titulo = relacao === "→" ? `${a.evento_id} → ${b.evento_id} (precede causalmente)`
     : relacao === "←" ? `${b.evento_id} → ${a.evento_id} (${a.evento_id} ← ${b.evento_id})`
     : relacao === "∥" ? `${a.evento_id} ∥ ${b.evento_id} (concorrentes)`
