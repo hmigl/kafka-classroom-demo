@@ -392,3 +392,17 @@ Os testes cobrem:
 - o JavaScript do dashboard: layout do diagrama, exploração causal, toggle do gerador, paridade entre o `compare` do Python e o do JS, e validade do script da página.
 
 Os testes de JavaScript rodam com o `node` e são **pulados** (aparecem como `skipped`) quando ele não está instalado.
+
+---
+
+## Uso de ferramentas de IA generativa
+
+Em conformidade com as regras de integridade acadêmica da disciplina, declaramos que **a escrita do código-fonte foi delegada a ferramentas de IA generativa** (Claude, da Anthropic, e Gemini, do Google), incluindo os microsserviços, os Dockerfiles, o `docker-compose.yml`, o dashboard e os testes.
+
+O trabalho de concepção e decisão foi da equipe, desde o início do projeto:
+
+- **Especificação e planejamento:** a equipe escreveu a especificação do sistema e a dividiu em tickets (GitHub Issues), que guiaram cada etapa da implementação.
+- **Decisões de projeto:** domínio bancário com 3 processos, Kafka como transporte, multicast como um único evento de envio, observador fora do algoritmo, travas para evitar condição de corrida nos relógios, entre outras.
+- **Revisão e validação:** cada mudança entrou por pull request revisado pela equipe, com apoio de ferramentas de IA na revisão, e foi checada com a suíte de testes automatizados e com a [execução de referência](#execução-de-referência-saída-esperada).
+
+A equipe entende e é capaz de explicar cada trecho do código, em especial a implementação das regras de Lamport e dos Relógios Vetoriais ([`common/clocks.py`](common/clocks.py)) e o acoplamento dos relógios às mensagens ([`common/messaging.py`](common/messaging.py)), como demonstrado no vídeo.
