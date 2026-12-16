@@ -116,6 +116,15 @@ def test_dashboard_dispara_pela_propria_origem(tmp_path):
     assert "localhost:8000" not in html
 
 
+def test_dashboard_tem_regioes_de_feedback_fixas_e_trata_2xx_sem_json(tmp_path):
+    with TestClient(criar_app(EventStore(tmp_path / "e.jsonl"))) as c:
+        html = c.get("/").text
+    assert 'id="feedback-ok"' in html and 'role="status"' in html
+    assert 'id="feedback-erro"' in html and 'role="alert"' in html
+    assert 'setAttribute("role"' not in html
+    assert "resp?.transferencia_id" in html
+
+
 def test_arquivos_do_diagrama_sao_servidos(tmp_path):
     with TestClient(criar_app(EventStore(tmp_path / "e.jsonl"))) as c:
         for arquivo in ("layout.js", "diagrama.js"):

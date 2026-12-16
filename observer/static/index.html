@@ -19,10 +19,10 @@
   #form-transferencia label { display: flex; align-items: center; gap: 4px; font-size: 13px; }
   #form-transferencia select, #form-transferencia input { font: inherit; padding: 3px 6px; }
   #form-transferencia input[type="number"] { width: 88px; }
-  #feedback { width: 100%; font-size: 13px; margin: 0; min-height: 1.2em; }
-  #feedback:empty { display: none; }
-  #feedback.ok { color: var(--recebimento); }
-  #feedback.erro { color: #d93025; }
+  .feedback { width: 100%; font-size: 13px; margin: 0; min-height: 1.2em; }
+  .feedback:empty { display: none; }
+  .feedback.ok { color: var(--recebimento); }
+  .feedback.erro { color: #d93025; }
   table { border-collapse: collapse; width: 100%; font-variant-numeric: tabular-nums; }
   th, td { text-align: left; padding: 4px 10px; border-bottom: 1px solid rgba(128,128,128,.25); white-space: nowrap; }
   th { position: sticky; top: 0; background: Canvas; }
@@ -73,7 +73,8 @@
     </label>
     <button type="submit">enviar</button>
   </form>
-  <p id="feedback" role="status" aria-live="polite"></p>
+  <p id="feedback-ok" class="feedback ok" role="status" aria-live="polite"></p>
+  <p id="feedback-erro" class="feedback erro" role="alert" aria-live="assertive"></p>
 </section>
 <div id="controles">
   <button id="pausa">pausar</button>
@@ -121,13 +122,18 @@ const CENARIOS = {
 const corpo = document.getElementById("corpo");
 const vazio = document.getElementById("vazio");
 const estado = document.getElementById("estado");
-const feedback = document.getElementById("feedback");
+const feedbackOk = document.getElementById("feedback-ok");
+const feedbackErro = document.getElementById("feedback-erro");
 const vistos = new Set();
 
 function mostrarFeedback(texto, tipo) {
-  feedback.textContent = texto;
-  feedback.className = tipo || "";
-  feedback.setAttribute("role", tipo === "erro" ? "alert" : "status");
+  if (tipo === "erro") {
+    feedbackOk.textContent = "";
+    feedbackErro.textContent = texto;
+  } else {
+    feedbackErro.textContent = "";
+    feedbackOk.textContent = texto;
+  }
 }
 
 function formatarErroApi(status, corpoErro) {
@@ -256,7 +262,9 @@ document.getElementById("form-transferencia").onsubmit = async (ev) => {
   botao.disabled = true;
   try {
     const resp = await enviarTransferencia({ origem, destino, valor });
-    mostrarFeedback(`Transferência ${resp.transferencia_id} disparada (${origem}→${destino} ${valor}).`, "ok");
+    const id = resp?.transferencia_id;
+    const prefixo = id ? `Transferência ${id} disparada` : "Transferência disparada";
+    mostrarFeedback(`${prefixo} (${origem}→${destino} ${valor}).`, "ok");
   } catch (err) {
     mostrarFeedback(`Erro ao disparar transferência: ${err.message}`, "erro");
   } finally {
