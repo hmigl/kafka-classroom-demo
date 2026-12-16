@@ -66,6 +66,63 @@ def test_dashboard_e_servido_na_raiz(tmp_path):
     with TestClient(criar_app(EventStore(tmp_path / "e.jsonl"))) as c:
         r = c.get("/")
         assert r.status_code == 200 and "text/html" in r.headers["content-type"]
+        for cenario in ("sucesso", "fraude", "sem-saldo", "concorrencia"):
+            assert f'data-cenario="{cenario}"' in r.text
+        assert 'id="form-transferencia"' in r.text
+
+
+class _Upstream:
+    """Faz o papel do serviço transferencias atrás do observer."""
+
+    def __init__(self, status=202, corpo=b'{"transferencia_id": "t-1"}', erro=None):
+        self.status, self.corpo, self.erro = status, corpo, erro
+        self.recebidos = []
+
+    def __call__(self, corpo: bytes):
+        self.recebidos.append(corpo)
+        if self.erro:
+            raise self.erro
+        return self.status, self.corpo
+
+
+def test_post_transferencias_e_repassado_ao_servico_na_mesma_origem(tmp_path):
+    up = _Upstream()
+    with TestClient(criar_app(EventStore(tmp_path / "e.jsonl"), encaminhar=up)) as c:
+        r = c.post("/transferencias", json={"origem": "A", "destino": "B", "valor": 100})
+    assert r.status_code == 202
+    assert r.json() == {"transferencia_id": "t-1"}
+    assert json.loads(up.recebidos[0]) == {"origem": "A", "destino": "B", "valor": 100}
+
+
+def test_erro_de_validacao_do_servico_chega_igual_ao_dashboard(tmp_path):
+    up = _Upstream(status=422, corpo=b'{"detail": [{"loc": ["body", "valor"], "msg": "x"}]}')
+    with TestClient(criar_app(EventStore(tmp_path / "e.jsonl"), encaminhar=up)) as c:
+        r = c.post("/transferencias", json={"origem": "A", "destino": "B", "valor": 0})
+    assert r.status_code == 422
+    assert r.json()["detail"][0]["msg"] == "x"
+
+
+def test_servico_fora_do_ar_vira_502_com_mensagem(tmp_path):
+    up = _Upstream(erro=OSError("connection refused"))
+    with TestClient(criar_app(EventStore(tmp_path / "e.jsonl"), encaminhar=up)) as c:
+        r = c.post("/transferencias", json={"origem": "A", "destino": "B", "valor": 100})
+    assert r.status_code == 502
+    assert "transferencias" in r.json()["detail"]
+
+
+def test_dashboard_dispara_pela_propria_origem(tmp_path):
+    with TestClient(criar_app(EventStore(tmp_path / "e.jsonl"))) as c:
+        html = c.get("/").text
+    assert "localhost:8000" not in html
+
+
+def test_dashboard_tem_regioes_de_feedback_fixas_e_trata_2xx_sem_json(tmp_path):
+    with TestClient(criar_app(EventStore(tmp_path / "e.jsonl"))) as c:
+        html = c.get("/").text
+    assert 'id="feedback-ok"' in html and 'role="status"' in html
+    assert 'id="feedback-erro"' in html and 'role="alert"' in html
+    assert 'setAttribute("role"' not in html
+    assert "resp?.transferencia_id" in html
 
 
 def test_arquivos_do_diagrama_sao_servidos(tmp_path):
