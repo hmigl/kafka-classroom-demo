@@ -66,3 +66,9 @@ def test_dashboard_e_servido_na_raiz(tmp_path):
     with TestClient(criar_app(EventStore(tmp_path / "e.jsonl"))) as c:
         r = c.get("/")
         assert r.status_code == 200 and "text/html" in r.headers["content-type"]
+
+
+def test_arquivos_do_diagrama_sao_servidos(tmp_path):
+    with TestClient(criar_app(EventStore(tmp_path / "e.jsonl"))) as c:
+        for arquivo in ("layout.js", "diagrama.js"):
+            assert c.get(f"/static/{arquivo}").status_code == 200
