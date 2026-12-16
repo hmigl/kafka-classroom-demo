@@ -573,8 +573,9 @@ formGerador.onsubmit = async (ev) => {
   desenharGerador();
   try {
     const estadoAtual = await chamarGerador("POST", dados);
-    aplicarGerador(estadoAtual);
-    mostrarFeedback(ligar ? `Gerador ligado por ${estadoAtual.duracao} s.` : "Gerador desligado.", "ok");
+    if (estadoAtual) aplicarGerador(estadoAtual);
+    const duracao = estadoAtual?.duracao ?? dados.duracao;
+    mostrarFeedback(ligar ? `Gerador ligado por ${duracao} s.` : "Gerador desligado.", "ok");
   } catch (err) {
     mostrarFeedback(`Erro no gerador: ${err.message}`, "erro");
   } finally {
