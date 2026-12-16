@@ -194,11 +194,23 @@ for (const botao of document.querySelectorAll("[data-cenario]")) {
     if (!itens) return;
     botao.disabled = true;
     try {
-      const respostas = await Promise.all(itens.map(enviarTransferencia));
-      const ids = respostas.map(r => r.transferencia_id).join(", ");
-      mostrarFeedback(`Cenário "${nome}" disparado (${ids}).`, "ok");
-    } catch (err) {
-      mostrarFeedback(`Erro no cenário "${nome}": ${err.message}`, "erro");
+      // allSettled: se uma falhar, a outra pode já estar no Kafka e precisa aparecer no feedback
+      const resultados = await Promise.allSettled(itens.map(enviarTransferencia));
+      const partes = resultados.map((r, i) => {
+        const { origem, destino, valor } = itens[i];
+        const rotulo = `${origem}→${destino} ${valor}`;
+        return r.status === "fulfilled"
+          ? `${rotulo}: ${r.value?.transferencia_id ?? "disparada"}`
+          : `${rotulo}: erro (${r.reason.message})`;
+      });
+      const falhas = resultados.filter(r => r.status === "rejected").length;
+      if (falhas === 0) {
+        mostrarFeedback(`Cenário "${nome}" disparado (${partes.join(", ")}).`, "ok");
+      } else if (falhas === resultados.length) {
+        mostrarFeedback(`Erro no cenário "${nome}": ${partes.join("; ")}`, "erro");
+      } else {
+        mostrarFeedback(`Cenário "${nome}" disparado em parte: ${partes.join("; ")}`, "erro");
+      }
     } finally {
       botao.disabled = false;
     }
