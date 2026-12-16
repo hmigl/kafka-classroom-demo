@@ -14,12 +14,11 @@ from fastapi.staticfiles import StaticFiles
 
 ESTATICO = Path(__file__).parent / "static"
 TRANSFERENCIAS_URL = os.getenv("TRANSFERENCIAS_URL", "http://transferencias:8000/transferencias")
+GERADOR_URL = os.getenv("GERADOR_URL", "http://transferencias:8000/gerador")
 
 
-def encaminhar_http(corpo: bytes) -> tuple[int, bytes]:
-    """Repassa o POST ao serviço transferencias e devolve (status, corpo), inclusive em 4xx/5xx."""
-    req = urllib.request.Request(TRANSFERENCIAS_URL, data=corpo, method="POST",
-                                 headers={"Content-Type": "application/json"})
+def _requisitar(url: str, metodo: str, corpo: bytes | None) -> tuple[int, bytes]:
+    req = urllib.request.Request(url, data=corpo, method=metodo, headers={"Content-Type": "application/json"})
     try:
         with urllib.request.urlopen(req, timeout=5) as resp:
             return resp.status, resp.read()
@@ -27,12 +26,22 @@ def encaminhar_http(corpo: bytes) -> tuple[int, bytes]:
         return erro.code, erro.read()
 
 
+def encaminhar_http(corpo: bytes) -> tuple[int, bytes]:
+    """Repassa o POST ao serviço transferencias e devolve (status, corpo), inclusive em 4xx/5xx."""
+    return _requisitar(TRANSFERENCIAS_URL, "POST", corpo)
+
+
+def encaminhar_gerador_http(metodo: str, corpo: bytes | None) -> tuple[int, bytes]:
+    return _requisitar(GERADOR_URL, metodo, corpo)
+
+
 def _sse(evento: str | None, dados) -> str:
     cabecalho = f"event: {evento}\n" if evento else ""
     return f"{cabecalho}data: {json.dumps(dados, ensure_ascii=False)}\n\n"
 
 
-def criar_app(store, consumir=None, encaminhar=encaminhar_http) -> FastAPI:
+def criar_app(store, consumir=None, encaminhar=encaminhar_http,
+              encaminhar_gerador=encaminhar_gerador_http) -> FastAPI:
     """`consumir(store, parar)` (opcional) alimenta o store a partir do Kafka em uma thread.
 
     `encaminhar(corpo)` repassa os disparos do dashboard ao serviço transferencias: assim a
@@ -91,6 +100,21 @@ def criar_app(store, consumir=None, encaminhar=encaminhar_http) -> FastAPI:
         except OSError as erro:
             return JSONResponse({"detail": f"serviço transferencias indisponível ({erro})"}, status_code=502)
         return Response(corpo, status_code=status, media_type="application/json")
+
+    def _repassar_gerador(metodo, corpo=None):
+        try:
+            status, resposta = encaminhar_gerador(metodo, corpo)
+        except OSError as erro:
+            return JSONResponse({"detail": f"serviço transferencias indisponível ({erro})"}, status_code=502)
+        return Response(resposta, status_code=status, media_type="application/json")
+
+    @app.get("/gerador")
+    def estado_gerador():
+        return _repassar_gerador("GET")
+
+    @app.post("/gerador")
+    async def configurar_gerador(request: Request):
+        return _repassar_gerador("POST", await request.body())
 
     @app.get("/")
     def dashboard():

@@ -19,6 +19,11 @@
   #form-transferencia label { display: flex; align-items: center; gap: 4px; font-size: 13px; }
   #form-transferencia select, #form-transferencia input { font: inherit; padding: 3px 6px; }
   #form-transferencia input[type="number"] { width: 88px; }
+  #form-gerador { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  #form-gerador label { display: flex; align-items: center; gap: 4px; font-size: 13px; }
+  #form-gerador input { font: inherit; padding: 3px 6px; width: 64px; }
+  #gerador-estado { font-size: 13px; opacity: .8; font-variant-numeric: tabular-nums; }
+  #gerador-estado.ligado { color: var(--envio); opacity: 1; }
   .feedback { width: 100%; font-size: 13px; margin: 0; min-height: 1.2em; }
   .feedback:empty { display: none; }
   .feedback.ok { color: var(--recebimento); }
@@ -73,6 +78,17 @@
     </label>
     <button type="submit">enviar</button>
   </form>
+  <form id="form-gerador" novalidate>
+    <span class="grupo-titulo">Gerador</span>
+    <label>intervalo (s)
+      <input type="text" name="intervalo" id="gerador-intervalo" value="1-3" inputmode="decimal">
+    </label>
+    <label>duração (s)
+      <input type="number" name="duracao" id="gerador-duracao" min="1" step="any" value="60">
+    </label>
+    <button type="submit" id="gerador-botao">ligar</button>
+    <span id="gerador-estado" role="status" aria-live="polite">desligado</span>
+  </form>
   <p id="feedback-ok" class="feedback ok" role="status" aria-live="polite"></p>
   <p id="feedback-erro" class="feedback erro" role="alert" aria-live="assertive"></p>
 </section>
@@ -100,6 +116,7 @@
 <div id="vazio">Nenhum evento ainda. Dispare uma transferência acima ou pelo script <code>demo</code>.</div>
 <script src="/static/layout.js"></script>
 <script src="/static/diagrama.js"></script>
+<script src="/static/gerador.js"></script>
 <script>
 Diagrama.init({
   svg: document.getElementById("svg"), caixa: document.getElementById("diagrama"),
@@ -271,6 +288,80 @@ document.getElementById("form-transferencia").onsubmit = async (ev) => {
     botao.disabled = false;
   }
 };
+
+const formGerador = document.getElementById("form-gerador");
+const botaoGerador = document.getElementById("gerador-botao");
+const estadoGerador = document.getElementById("gerador-estado");
+const gerador = { estado: null, sincronizadoEm: 0, sincronizando: false };
+
+async function chamarGerador(metodo, dados) {
+  let resp;
+  try {
+    resp = await fetch("/gerador", {
+      method: metodo,
+      headers: { "Content-Type": "application/json" },
+      body: dados === undefined ? undefined : JSON.stringify(dados),
+    });
+  } catch (err) {
+    throw new Error(`Não foi possível conectar a /gerador (${err.message})`);
+  }
+  let json = null;
+  try {
+    json = await resp.json();
+  } catch (_) {}
+  if (!resp.ok) throw new Error(Gerador.mensagemErro(formatarErroApi(resp.status, json)));
+  return json;
+}
+
+function aplicarGerador(estadoAtual) {
+  gerador.estado = estadoAtual;
+  gerador.sincronizadoEm = performance.now();
+  desenharGerador();
+}
+
+function desenharGerador() {
+  const restante = Gerador.restante(gerador.estado, gerador.sincronizadoEm, performance.now());
+  const ligado = Boolean(gerador.estado?.ligado);
+  estadoGerador.textContent = Gerador.descrever(gerador.estado, restante);
+  estadoGerador.className = ligado ? "ligado" : "";
+  botaoGerador.textContent = ligado ? "desligar" : "ligar";
+  for (const campo of formGerador.querySelectorAll("input")) campo.disabled = ligado;
+  if (ligado && restante === 0) sincronizarGerador();
+}
+
+async function sincronizarGerador() {
+  if (gerador.sincronizando) return;
+  gerador.sincronizando = true;
+  try {
+    aplicarGerador(await chamarGerador("GET"));
+  } catch (_) {
+    aplicarGerador(null);
+  } finally {
+    gerador.sincronizando = false;
+  }
+}
+
+formGerador.onsubmit = async (ev) => {
+  ev.preventDefault();
+  const ligar = !gerador.estado?.ligado;
+  const dados = Gerador.pedido(ligar, {
+    intervalo: formGerador.elements.intervalo.value,
+    duracao: formGerador.elements.duracao.value,
+  });
+  botaoGerador.disabled = true;
+  try {
+    aplicarGerador(await chamarGerador("POST", dados));
+    mostrarFeedback(ligar ? `Gerador ligado por ${dados.duracao} s.` : "Gerador desligado.", "ok");
+  } catch (err) {
+    mostrarFeedback(`Erro no gerador: ${err.message}`, "erro");
+  } finally {
+    botaoGerador.disabled = false;
+  }
+};
+
+setInterval(desenharGerador, 1000);
+setInterval(sincronizarGerador, 5000);
+sincronizarGerador();
 
 conectar();
 carregar();
