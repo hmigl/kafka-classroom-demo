@@ -10,7 +10,9 @@ class EventStore:
         self._caminho = Path(caminho)
         self._caminho.parent.mkdir(parents=True, exist_ok=True)
         self._caminho.touch(exist_ok=True)
-        self._trava = threading.Lock()
+        # RLock: o gerador de uma conexão SSE abandonada pode ser finalizado pelo GC dentro de
+        # adicionar()/limpar(), e o `finally` dele chama cancelar() na mesma thread que já segura a trava
+        self._trava = threading.RLock()
         self._assinantes: list[queue.Queue] = []
 
     def adicionar(self, registro: dict):
@@ -41,5 +43,5 @@ class EventStore:
                 self._assinantes.remove(q)
 
     def _notificar(self, mensagem):
-        for q in self._assinantes:
+        for q in list(self._assinantes):  # cópia: cancelar() pode remover assinantes no meio
             q.put(mensagem)
