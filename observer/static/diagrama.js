@@ -1,11 +1,25 @@
-// Diagrama espaço-tempo em SVG puro. A matemática de posições fica em layout.js.
+// Diagrama espaço-tempo em SVG puro. Layout em layout.js; exploração causal em causal.js.
 const Diagrama = (() => {
   const NS = "http://www.w3.org/2000/svg";
   const MARGEM_ESQ = 130, MARGEM_DIR = 50, ALTURA_LINHA = 120, TOPO = 30, RAIO = 7, PASSO_LAMPORT = 70;
+  const COR_PAPEL = {
+    selecionado: "var(--selecionado)",
+    "selecionado-a": "var(--selecionado)",
+    "selecionado-b": "var(--selecionado-b)",
+    passado: "var(--passado)",
+    futuro: "var(--futuro)",
+  };
 
   const eventos = [];
   let svg, caixa, ctl;
-  const estado = { segundos: 30, fimFixo: null, lamport: false, agendado: false };
+  const estado = {
+    segundos: 30,
+    fimFixo: null,
+    lamport: false,
+    agendado: false,
+    selecionados: [],
+    transferenciaId: null,
+  };
 
   const el = (nome, attrs = {}, texto) => {
     const n = document.createElementNS(NS, nome);
@@ -14,6 +28,19 @@ const Diagrama = (() => {
     return n;
   };
   const vet = v => "[" + v.join(",") + "]";
+
+  function destaqueAtual() {
+    return Causal.estadoDestaque(eventos, {
+      selecionados: estado.selecionados,
+      transferenciaId: estado.transferenciaId,
+    });
+  }
+
+  function notificar() {
+    if (ctl && typeof ctl.onMudanca === "function") {
+      ctl.onMudanca(destaqueAtual(), Causal.transferenciasUnicas(eventos), estado.transferenciaId);
+    }
+  }
 
   function desenhar() {
     estado.agendado = false;
@@ -24,6 +51,7 @@ const Diagrama = (() => {
     const nos = Layout.posicionar(eventos, estado.lamport
       ? { modo: "lamport", margem: MARGEM_ESQ, passo: PASSO_LAMPORT }
       : { modo: "fisico", janela: j, largura: areaUtil, margem: MARGEM_ESQ });
+    const destaque = destaqueAtual();
 
     const maxX = nos.reduce((m, n) => Math.max(m, n.x), 0);
     const larguraSvg = estado.lamport ? Math.max(largura, maxX + MARGEM_DIR) : largura;
@@ -48,9 +76,11 @@ const Diagrama = (() => {
     desenharEixo(j, larguraSvg, altura, nos);
 
     for (const s of Layout.setas(nos)) {
+      const esmaecida = Causal.setaEsmaecida(s, destaque);
       svg.appendChild(el("line", {
         x1: s.de.x, y1: y(s.de.linha), x2: s.para.x, y2: y(s.para.linha),
         stroke: "var(--envio)", "stroke-opacity": .55, "stroke-width": 1.5, "marker-end": "url(#ponta)",
+        opacity: esmaecida ? .18 : 1,
       }));
     }
 
@@ -71,8 +101,22 @@ const Diagrama = (() => {
     }
     for (const n of nos) {
       const e = n.evento;
-      const g = el("g", { "data-evento": e.evento_id });
-      g.appendChild(el("title", {}, `${e.evento_id} · ${e.tipo}\n${e.descricao}\nL ${e.lamport_antes}→${e.lamport_depois}\nV ${vet(e.vetor_antes)}→${vet(e.vetor_depois)}`));
+      const k = Causal.chave(e);
+      const papel = destaque.papeis.get(k);
+      const esmaecido = destaque.esmaecidos.has(k);
+      const g = el("g", {
+        "data-evento": e.evento_id,
+        "data-chave": k,
+        class: "no-evento" + (papel ? ` papel-${papel}` : "") + (esmaecido ? " esmaecido" : ""),
+      });
+      g.appendChild(el("title", {}, `${e.evento_id} · ${e.tipo}\n${e.descricao}\nL ${e.lamport_antes}→${e.lamport_depois}\nV ${vet(e.vetor_antes)}→${vet(e.vetor_depois)}` + (e.transferencia_id ? `\ntransferência: ${e.transferencia_id}` : "")));
+      if (papel && COR_PAPEL[papel]) {
+        const selecionado = papel.startsWith("selecionado");
+        g.appendChild(el("circle", {
+          cx: n.x, cy: y(n.linha), r: selecionado ? RAIO + 5 : RAIO + 4,
+          fill: "none", stroke: COR_PAPEL[papel], "stroke-width": selecionado ? 3 : 2.2,
+        }));
+      }
       g.appendChild(el("circle", { cx: n.x, cy: y(n.linha), r: RAIO, fill: `var(--${e.tipo})`, stroke: "Canvas", "stroke-width": 1.5 }));
       g.appendChild(el("text", {
         x: n.x, y: y(n.linha) + n.nivel, "text-anchor": "middle", "font-size": 11,
@@ -121,6 +165,26 @@ const Diagrama = (() => {
     requestAnimationFrame(desenhar);
   }
 
+  function selecionar(chave) {
+    estado.selecionados = Causal.proximoEstadoSelecao(estado.selecionados, chave);
+    notificar();
+    agendar();
+  }
+
+  function limparSelecao() {
+    if (!estado.selecionados.length) return;
+    estado.selecionados = [];
+    notificar();
+    agendar();
+  }
+
+  function filtrarTransferencia(id, { limparSelecao: limpar = false } = {}) {
+    estado.transferenciaId = id || null;
+    if (limpar) estado.selecionados = [];
+    notificar();
+    agendar();
+  }
+
   function init(elementos) {
     ({ svg, caixa } = elementos);
     ctl = elementos;
@@ -139,21 +203,34 @@ const Diagrama = (() => {
       estado.fimFixo = primeiro + (topo - primeiro) * (Number(ctl.rolagem.value) / 1000);
       agendar();
     };
+    svg.addEventListener("click", ev => {
+      const no = ev.target.closest("[data-chave]");
+      if (no) selecionar(no.getAttribute("data-chave"));
+      else limparSelecao();
+    });
+    document.addEventListener("keydown", ev => {
+      if (ev.key === "Escape") limparSelecao();
+    });
     window.addEventListener("resize", agendar);
     setInterval(() => { if (estado.fimFixo === null && !estado.lamport) agendar(); }, 500);
+    notificar();
     agendar();
   }
 
   function adicionar(e) {
     eventos.push(e);
     eventos.sort((a, b) => Date.parse(a.ts_fisico) - Date.parse(b.ts_fisico));
+    notificar();
     agendar();
   }
 
   function zerar() {
     eventos.length = 0;
+    estado.selecionados = [];
+    estado.transferenciaId = null;
+    notificar();
     agendar();
   }
 
-  return { init, adicionar, zerar, _eventos: eventos };
+  return { init, adicionar, zerar, selecionar, limparSelecao, filtrarTransferencia, destaqueAtual, _eventos: eventos };
 })();
