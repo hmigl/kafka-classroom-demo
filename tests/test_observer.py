@@ -129,3 +129,57 @@ def test_arquivos_do_diagrama_sao_servidos(tmp_path):
     with TestClient(criar_app(EventStore(tmp_path / "e.jsonl"))) as c:
         for arquivo in ("layout.js", "diagrama.js"):
             assert c.get(f"/static/{arquivo}").status_code == 200
+
+
+def test_conexao_sse_abandonada_finalizada_pelo_gc_nao_trava_o_store(tmp_path):
+    # Um cliente SSE que fecha a aba deixa o gerador do /stream para o GC. Se o GC o finaliza
+    # enquanto a mesma thread segura a trava (ex.: dentro de adicionar), o `finally` chama
+    # cancelar(), que pega a trava de novo: com um Lock comum, a thread trava para sempre.
+    import gc
+    import threading
+
+    s = EventStore(tmp_path / "e.jsonl")
+
+    def sse():
+        q = s.assinar()
+        try:
+            yield ": conectado"
+            while True:
+                yield q.get()
+        finally:
+            s.cancelar(q)
+
+    g = sse()
+    next(g)
+    ciclo = [g]
+    ciclo.append(ciclo)
+    del g, ciclo
+
+    def consumidor():
+        with s._trava:
+            gc.collect()
+        s.adicionar(registro(1))
+
+    gc.disable()
+    try:
+        t = threading.Thread(target=consumidor, daemon=True)
+        t.start()
+        t.join(3)
+    finally:
+        gc.enable()
+    assert not t.is_alive(), "store travou: cancelar() pegou de novo a trava já segura pela thread"
+    assert s.historico() == [registro(1)]
+
+
+def test_assinante_cancelado_durante_a_notificacao_nao_quebra_o_envio(tmp_path):
+    s = EventStore(tmp_path / "e.jsonl")
+    q1, q2 = s.assinar(), s.assinar()
+
+    class CancelaAoReceber:
+        def put(self, msg):
+            s.cancelar(self)
+
+    s._assinantes.insert(0, CancelaAoReceber())
+    s.adicionar(registro(1))
+    assert q1.get_nowait() == ("evento", registro(1))
+    assert q2.get_nowait() == ("evento", registro(1))
