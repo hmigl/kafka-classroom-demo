@@ -79,7 +79,8 @@
 </table>
 <div id="vazio">Nenhum evento ainda. Dispare uma transferência acima ou pelo script <code>demo</code>.</div>
 <script>
-const TRANSFERENCIAS_URL = "http://localhost:8000/transferencias";
+// mesma origem: o observer repassa ao serviço transferencias (funciona aberto de qualquer máquina)
+const TRANSFERENCIAS_URL = "/transferencias";
 const CENARIOS = {
   sucesso: [{ origem: "A", destino: "B", valor: 100 }],
   fraude: [{ origem: "A", destino: "B", valor: 900 }],
