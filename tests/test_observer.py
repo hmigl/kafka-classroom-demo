@@ -1,5 +1,7 @@
 import json
 import queue
+import threading
+import time
 
 import pytest
 from fastapi.testclient import TestClient
@@ -185,5 +187,28 @@ def test_dashboard_tem_o_toggle_do_gerador(tmp_path):
         html = c.get("/").text
         assert c.get("/static/gerador.js").status_code == 200
     for elemento in ('id="form-gerador"', 'id="gerador-intervalo"', 'id="gerador-duracao"',
-                     'id="gerador-botao"', 'id="gerador-estado"', 'src="/static/gerador.js"'):
+                     'id="gerador-botao"', 'id="gerador-estado"', 'id="gerador-contagem" aria-live="off"',
+                     'src="/static/gerador.js"'):
         assert elemento in html
+
+
+@pytest.mark.parametrize("rota,parametro", [("/transferencias", "encaminhar"), ("/gerador", "encaminhar_gerador")])
+def test_servico_lento_nao_trava_o_observer(tmp_path, rota, parametro):
+    chegou, liberar = threading.Event(), threading.Event()
+
+    def preso(*_):
+        chegou.set()
+        liberar.wait(5)
+        return 200, b"{}"
+
+    with TestClient(criar_app(EventStore(tmp_path / "e.jsonl"), **{parametro: preso})) as c:
+        fio = threading.Thread(target=c.post, args=(rota,), kwargs={"json": {}})
+        fio.start()
+        try:
+            assert chegou.wait(2)
+            inicio = time.monotonic()
+            assert c.get("/events").status_code == 200
+            assert time.monotonic() - inicio < 1
+        finally:
+            liberar.set()
+            fio.join(5)

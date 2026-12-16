@@ -18,15 +18,46 @@ test("restante nunca fica negativo e é zero quando desligado ou indisponível",
   assert.equal(Gerador.restante(null, 0, 0), 0);
 });
 
-test("descrever mostra intervalo, contagem regressiva arredondada para cima e disparos", () => {
-  assert.equal(Gerador.descrever(ligado, 41.2), "ligado · intervalo 1-3 s · 42 s restantes · 7 disparos");
-  assert.equal(Gerador.descrever({ ...ligado, disparos: 1 }, 5), "ligado · intervalo 1-3 s · 5 s restantes · 1 disparo");
+test("situação traz só o que muda ao ligar, desligar ou ficar indisponível", () => {
+  assert.equal(Gerador.situacao(ligado), "ligado · intervalo 1-3 s");
+  assert.equal(Gerador.situacao(desligado), "desligado");
+  assert.equal(Gerador.situacao({ ...desligado, disparos: 3 }), "desligado · 3 disparos na última rodada");
+  assert.equal(Gerador.situacao({ ...desligado, disparos: 1 }), "desligado · 1 disparo na última rodada");
+  assert.equal(Gerador.situacao(null), "gerador indisponível");
 });
 
-test("descrever desligado e indisponível", () => {
-  assert.equal(Gerador.descrever(desligado, 0), "desligado");
-  assert.equal(Gerador.descrever({ ...desligado, disparos: 3 }, 0), "desligado · 3 disparos na última rodada");
-  assert.equal(Gerador.descrever(null, 0), "gerador indisponível");
+test("contagem arredonda o restante para cima e mostra os disparos só com o gerador ligado", () => {
+  assert.equal(Gerador.contagem(ligado, 41.2), "42 s restantes · 7 disparos");
+  assert.equal(Gerador.contagem({ ...ligado, disparos: 1 }, 5), "5 s restantes · 1 disparo");
+  assert.equal(Gerador.contagem(desligado, 0), "");
+  assert.equal(Gerador.contagem(null, 0), "");
+});
+
+test("consulta iniciada antes de um envio é descartada", () => {
+  const c = Gerador.controle();
+  const marca = c.marca();
+  c.iniciarEnvio();
+  c.concluirEnvio();
+  assert.equal(c.consultaValida(marca), false);
+  assert.equal(c.consultaValida(c.marca()), true);
+});
+
+test("consulta que termina durante um envio é descartada", () => {
+  const c = Gerador.controle();
+  const marca = c.marca();
+  c.iniciarEnvio();
+  assert.equal(c.consultaValida(marca), false);
+  assert.equal(c.consultaValida(c.marca()), false);
+});
+
+test("só dá para alternar com o estado conhecido e sem envio em andamento", () => {
+  const c = Gerador.controle();
+  assert.equal(c.podeAlternar(null), false);
+  assert.equal(c.podeAlternar(desligado), true);
+  c.iniciarEnvio();
+  assert.equal(c.podeAlternar(desligado), false);
+  c.concluirEnvio();
+  assert.equal(c.podeAlternar(ligado), true);
 });
 
 test("pedido para ligar envia intervalo e duração numérica; vazio vira null para o servidor recusar", () => {

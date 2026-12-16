@@ -11,6 +11,7 @@ from pathlib import Path
 from fastapi import FastAPI, Request
 from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
+from starlette.concurrency import run_in_threadpool
 
 ESTATICO = Path(__file__).parent / "static"
 TRANSFERENCIAS_URL = os.getenv("TRANSFERENCIAS_URL", "http://transferencias:8000/transferencias")
@@ -96,7 +97,7 @@ def criar_app(store, consumir=None, encaminhar=encaminhar_http,
     @app.post("/transferencias")
     async def transferencias(request: Request):
         try:
-            status, corpo = encaminhar(await request.body())
+            status, corpo = await run_in_threadpool(encaminhar, await request.body())
         except OSError as erro:
             return JSONResponse({"detail": f"serviço transferencias indisponível ({erro})"}, status_code=502)
         return Response(corpo, status_code=status, media_type="application/json")
@@ -114,7 +115,7 @@ def criar_app(store, consumir=None, encaminhar=encaminhar_http,
 
     @app.post("/gerador")
     async def configurar_gerador(request: Request):
-        return _repassar_gerador("POST", await request.body())
+        return await run_in_threadpool(_repassar_gerador, "POST", await request.body())
 
     @app.get("/")
     def dashboard():

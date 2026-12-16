@@ -26,7 +26,7 @@
   #form-gerador { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
   #form-gerador label { display: flex; align-items: center; gap: 4px; font-size: 13px; }
   #form-gerador input { font: inherit; padding: 3px 6px; width: 64px; }
-  #gerador-estado { font-size: 13px; opacity: .8; font-variant-numeric: tabular-nums; }
+  #gerador-estado, #gerador-contagem { font-size: 13px; opacity: .8; font-variant-numeric: tabular-nums; }
   #gerador-estado.ligado { color: var(--envio); opacity: 1; }
   .feedback { width: 100%; font-size: 13px; margin: 0; min-height: 1.2em; }
   .feedback:empty { display: none; }
@@ -116,8 +116,9 @@
     <label>duração (s)
       <input type="number" name="duracao" id="gerador-duracao" min="1" step="any" value="60">
     </label>
-    <button type="submit" id="gerador-botao">ligar</button>
+    <button type="submit" id="gerador-botao" disabled>ligar</button>
     <span id="gerador-estado" role="status" aria-live="polite">desligado</span>
+    <span id="gerador-contagem" aria-live="off"></span>
   </form>
   <p id="feedback-ok" class="feedback ok" role="status" aria-live="polite"></p>
   <p id="feedback-erro" class="feedback erro" role="alert" aria-live="assertive"></p>
@@ -498,7 +499,8 @@ document.getElementById("form-transferencia").onsubmit = async (ev) => {
 const formGerador = document.getElementById("form-gerador");
 const botaoGerador = document.getElementById("gerador-botao");
 const estadoGerador = document.getElementById("gerador-estado");
-const gerador = { estado: null, sincronizadoEm: 0, sincronizando: false };
+const contagemGerador = document.getElementById("gerador-contagem");
+const gerador = { estado: null, sincronizadoEm: 0, sincronizando: false, controle: Gerador.controle() };
 
 async function chamarGerador(metodo, dados) {
   let resp;
@@ -528,9 +530,12 @@ function aplicarGerador(estadoAtual) {
 function desenharGerador() {
   const restante = Gerador.restante(gerador.estado, gerador.sincronizadoEm, performance.now());
   const ligado = Boolean(gerador.estado?.ligado);
-  estadoGerador.textContent = Gerador.descrever(gerador.estado, restante);
+  const situacao = Gerador.situacao(gerador.estado);
+  if (estadoGerador.textContent !== situacao) estadoGerador.textContent = situacao;
+  contagemGerador.textContent = Gerador.contagem(gerador.estado, restante);
   estadoGerador.className = ligado ? "ligado" : "";
   botaoGerador.textContent = ligado ? "desligar" : "ligar";
+  botaoGerador.disabled = !gerador.controle.podeAlternar(gerador.estado);
   for (const campo of formGerador.querySelectorAll("input")) campo.disabled = ligado;
   if (ligado && restante === 0) sincronizarGerador();
 }
@@ -538,30 +543,33 @@ function desenharGerador() {
 async function sincronizarGerador() {
   if (gerador.sincronizando) return;
   gerador.sincronizando = true;
+  const marca = gerador.controle.marca();
+  let estadoAtual = null;
   try {
-    aplicarGerador(await chamarGerador("GET"));
-  } catch (_) {
-    aplicarGerador(null);
-  } finally {
-    gerador.sincronizando = false;
-  }
+    estadoAtual = await chamarGerador("GET");
+  } catch (_) {}
+  gerador.sincronizando = false;
+  if (gerador.controle.consultaValida(marca)) aplicarGerador(estadoAtual);
 }
 
 formGerador.onsubmit = async (ev) => {
   ev.preventDefault();
-  const ligar = !gerador.estado?.ligado;
+  if (!gerador.controle.podeAlternar(gerador.estado)) return;
+  const ligar = !gerador.estado.ligado;
   const dados = Gerador.pedido(ligar, {
     intervalo: formGerador.elements.intervalo.value,
     duracao: formGerador.elements.duracao.value,
   });
-  botaoGerador.disabled = true;
+  gerador.controle.iniciarEnvio();
+  desenharGerador();
   try {
     aplicarGerador(await chamarGerador("POST", dados));
     mostrarFeedback(ligar ? `Gerador ligado por ${dados.duracao} s.` : "Gerador desligado.", "ok");
   } catch (err) {
     mostrarFeedback(`Erro no gerador: ${err.message}`, "erro");
   } finally {
-    botaoGerador.disabled = false;
+    gerador.controle.concluirEnvio();
+    desenharGerador();
   }
 };
 
