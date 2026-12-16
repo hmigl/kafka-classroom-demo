@@ -295,12 +295,8 @@ const CENARIOS = {
   ],
 };
 
-const corpo = document.getElementById("corpo");
-const vazio = document.getElementById("vazio");
-const estado = document.getElementById("estado");
 const feedbackOk = document.getElementById("feedback-ok");
 const feedbackErro = document.getElementById("feedback-erro");
-const vistos = new Set();
 
 function mostrarFeedback(texto, tipo) {
   if (tipo === "erro") {
@@ -347,8 +343,6 @@ async function enviarTransferencia(dados) {
   }
   return json;
 }
-
-const vet = v => "[" + v.join(",") + "]";
 
 function adicionar(e) {
   const k = Causal.chave(e);

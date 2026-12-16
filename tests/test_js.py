@@ -44,3 +44,14 @@ def test_paridade_compare_python_e_js():
     resultados_js = json.loads(r.stdout)
     resultados_py = [compare(a, b) for a, b in casos]
     assert resultados_js == resultados_py
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node não instalado")
+def test_script_do_dashboard_e_js_valido(tmp_path):
+    # um SyntaxError (ex.: const declarado duas vezes) descarta o script inteiro e a página fica parada
+    import re
+    html = (RAIZ / "observer/static/index.html").read_text(encoding="utf-8")
+    script = tmp_path / "pagina.js"
+    script.write_text("\n".join(re.findall(r"<script>(.*?)</script>", html, re.S)), encoding="utf-8")
+    r = subprocess.run(["node", "--check", str(script)], capture_output=True, encoding="utf-8")
+    assert r.returncode == 0, r.stderr
