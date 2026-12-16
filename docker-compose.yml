@@ -62,6 +62,9 @@ services:
       context: .
       dockerfile: transferencias/Dockerfile
     container_name: transferencias
+    environment:
+      <<: *env
+      GERADOR_DURACAO_MAX: ${GERADOR_DURACAO_MAX:-300}
     ports:
       - "8000:8000"
 
