@@ -10,6 +10,7 @@ from pathlib import Path
 
 from fastapi import FastAPI, Request
 from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
+from fastapi.staticfiles import StaticFiles
 
 ESTATICO = Path(__file__).parent / "static"
 TRANSFERENCIAS_URL = os.getenv("TRANSFERENCIAS_URL", "http://transferencias:8000/transferencias")
@@ -95,4 +96,5 @@ def criar_app(store, consumir=None, encaminhar=encaminhar_http) -> FastAPI:
     def dashboard():
         return FileResponse(ESTATICO / "index.html")
 
+    app.mount("/static", StaticFiles(directory=ESTATICO), name="static")
     return app

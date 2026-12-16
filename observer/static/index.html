@@ -12,7 +12,7 @@
   #estado { font-size: 12px; opacity: .7; }
   button { font: inherit; padding: 4px 12px; cursor: pointer; }
   #aviso { font-size: 12px; opacity: .75; margin: 0 0 12px; }
-  #controles { display: flex; flex-wrap: wrap; gap: 12px 24px; align-items: center; padding: 10px 12px; margin-bottom: 12px; border: 1px solid rgba(128,128,128,.25); border-radius: 6px; }
+  #disparo { display: flex; flex-wrap: wrap; gap: 12px 24px; align-items: center; padding: 10px 12px; margin-bottom: 12px; border: 1px solid rgba(128,128,128,.25); border-radius: 6px; }
   .grupo { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
   .grupo-titulo { font-size: 12px; font-weight: 600; opacity: .75; text-transform: uppercase; letter-spacing: .03em; }
   #form-transferencia { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
@@ -30,6 +30,11 @@
   .tipo { font-weight: 600; }
   .interno .tipo { color: var(--interno); } .envio .tipo { color: var(--envio); } .recebimento .tipo { color: var(--recebimento); }
   #vazio { opacity: .6; padding: 24px 0; }
+  #controles { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; margin: 0 0 8px; font-size: 13px; }
+  #controles #janela-txt { opacity: .7; font-variant-numeric: tabular-nums; }
+  #diagrama { overflow-x: auto; border: 1px solid rgba(128,128,128,.3); border-radius: 6px; margin-bottom: 20px; }
+  svg { display: block; font: 12px system-ui, sans-serif; }
+  .legenda i { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin: 0 4px 0 10px; }
 </style>
 </head>
 <body>
@@ -39,7 +44,7 @@
   <button id="limpar">limpar visualização</button>
 </header>
 <p id="aviso">“Limpar visualização” só apaga o histórico do observer. Relógios e saldos só voltam ao início com o script <code>reset</code>.</p>
-<section id="controles" aria-label="Disparo de transferências">
+<section id="disparo" aria-label="Disparo de transferências">
   <div class="grupo">
     <span class="grupo-titulo">Cenários</span>
     <button type="button" data-cenario="sucesso" title="A→B 100">sucesso</button>
@@ -70,6 +75,20 @@
   </form>
   <p id="feedback" role="status" aria-live="polite"></p>
 </section>
+<div id="controles">
+  <button id="pausa">pausar</button>
+  <label>janela
+    <select id="janela">
+      <option value="15">15 s</option><option value="30" selected>30 s</option>
+      <option value="60">60 s</option><option value="120">2 min</option><option value="300">5 min</option>
+    </select>
+  </label>
+  <label>voltar no tempo <input id="rolagem" type="range" min="0" max="1000" value="1000" disabled></label>
+  <label><input id="ordem" type="checkbox"> ordenar por Lamport</label>
+  <span id="janela-txt"></span>
+  <span class="legenda"><i style="background:var(--interno)"></i>interno<i style="background:var(--envio)"></i>envio<i style="background:var(--recebimento)"></i>recebimento</span>
+</div>
+<div id="diagrama"><svg id="svg" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Diagrama espaço-tempo dos eventos"></svg></div>
 <table>
   <thead><tr>
     <th>processo</th><th>tipo</th><th>descrição</th><th>msg_id</th>
@@ -78,7 +97,15 @@
   <tbody id="corpo"></tbody>
 </table>
 <div id="vazio">Nenhum evento ainda. Dispare uma transferência acima ou pelo script <code>demo</code>.</div>
+<script src="/static/layout.js"></script>
+<script src="/static/diagrama.js"></script>
 <script>
+Diagrama.init({
+  svg: document.getElementById("svg"), caixa: document.getElementById("diagrama"),
+  pausa: document.getElementById("pausa"), janela: document.getElementById("janela"),
+  rolagem: document.getElementById("rolagem"), ordem: document.getElementById("ordem"),
+  estado: document.getElementById("janela-txt"),
+});
 // mesma origem: o observer repassa ao serviço transferencias (funciona aberto de qualquer máquina)
 const TRANSFERENCIAS_URL = "/transferencias";
 const CENARIOS = {
@@ -159,12 +186,13 @@ function adicionar(e) {
     tr.appendChild(td);
   }
   corpo.appendChild(tr);
+  Diagrama.adicionar(e);
   vazio.style.display = "none";
-  window.scrollTo(0, document.body.scrollHeight);
 }
 
 function zerar() {
   corpo.replaceChildren();
+  Diagrama.zerar();
   vistos.clear();
   vazio.style.display = "";
 }

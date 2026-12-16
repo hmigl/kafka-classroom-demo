@@ -114,3 +114,9 @@ def test_dashboard_dispara_pela_propria_origem(tmp_path):
     with TestClient(criar_app(EventStore(tmp_path / "e.jsonl"))) as c:
         html = c.get("/").text
     assert "localhost:8000" not in html
+
+
+def test_arquivos_do_diagrama_sao_servidos(tmp_path):
+    with TestClient(criar_app(EventStore(tmp_path / "e.jsonl"))) as c:
+        for arquivo in ("layout.js", "diagrama.js"):
+            assert c.get(f"/static/{arquivo}").status_code == 200
