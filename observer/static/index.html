@@ -5,7 +5,11 @@
 <title>Observer · relógios lógicos</title>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <style>
-  :root { color-scheme: light dark; --interno: #8a8f98; --envio: #2f6fdb; --recebimento: #1f9d55; }
+  :root {
+    color-scheme: light dark;
+    --interno: #8a8f98; --envio: #2f6fdb; --recebimento: #1f9d55;
+    --selecionado: #e11d48; --selecionado-b: #0891b2; --passado: #d97706; --futuro: #9333ea;
+  }
   body { font: 14px/1.4 system-ui, sans-serif; margin: 0; padding: 16px 24px; }
   header { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; margin-bottom: 12px; }
   h1 { font-size: 18px; margin: 0; }
@@ -34,12 +38,38 @@
   td.mono { font-family: ui-monospace, monospace; }
   .tipo { font-weight: 600; }
   .interno .tipo { color: var(--interno); } .envio .tipo { color: var(--envio); } .recebimento .tipo { color: var(--recebimento); }
+  #corpo tr { cursor: pointer; transition: opacity .12s ease; }
+  #corpo tr:hover { background: rgba(128,128,128,.08); }
+  #corpo tr.esmaecido { opacity: .2; }
+  #corpo tr.papel-selecionado, #corpo tr.papel-selecionado-a { box-shadow: inset 4px 0 0 var(--selecionado); background: rgba(225,29,72,.08); }
+  #corpo tr.papel-selecionado-b { box-shadow: inset 4px 0 0 var(--selecionado-b); background: rgba(8,145,178,.08); }
+  #corpo tr.papel-passado { box-shadow: inset 4px 0 0 var(--passado); }
+  #corpo tr.papel-futuro { box-shadow: inset 4px 0 0 var(--futuro); }
   #vazio { opacity: .6; padding: 24px 0; }
   #controles { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; margin: 0 0 8px; font-size: 13px; }
   #controles #janela-txt { opacity: .7; font-variant-numeric: tabular-nums; }
-  #diagrama { overflow-x: auto; border: 1px solid rgba(128,128,128,.3); border-radius: 6px; margin-bottom: 20px; }
+  #diagrama { overflow-x: auto; border: 1px solid rgba(128,128,128,.3); border-radius: 6px; margin-bottom: 12px; }
   svg { display: block; font: 12px system-ui, sans-serif; }
-  .legenda i { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin: 0 4px 0 10px; }
+  svg .no-evento { cursor: pointer; }
+  svg .no-evento.esmaecido { opacity: .18; }
+  .legenda i { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin: 0 4px 0 10px; vertical-align: -1px; }
+  #painel-causal {
+    border: 1px solid rgba(128,128,128,.35); border-radius: 6px; padding: 10px 14px;
+    margin-bottom: 16px; background: rgba(128,128,128,.05); font-size: 13px;
+  }
+  #painel-causal[hidden] { display: none; }
+  .painel-topo { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; justify-content: space-between; }
+  .painel-acoes { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .painel-resumo { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; margin-top: 6px; }
+  .chip { display: inline-flex; align-items: center; gap: 5px; font-weight: 600; }
+  .chip i { display: inline-block; width: 9px; height: 9px; border-radius: 50%; }
+  .mono { font-family: ui-monospace, monospace; }
+  .relacao-titulo { font-size: 15px; font-weight: 700; }
+  .comp-vetores { width: auto; margin-top: 8px; font-size: 13px; }
+  .comp-vetores th, .comp-vetores td { padding: 3px 10px; text-align: center; }
+  .comp-vetores td:first-child, .comp-vetores th:first-child { text-align: left; }
+  .comp-vetores tr.decisiva { background: rgba(217,119,6,.14); font-weight: 600; }
+  .comp-nota { font-size: 12px; opacity: .8; margin: 6px 0 0; }
 </style>
 </head>
 <body>
@@ -48,7 +78,7 @@
   <span id="estado">conectando…</span>
   <button id="limpar">limpar visualização</button>
 </header>
-<p id="aviso">“Limpar visualização” só apaga o histórico do observer. Relógios e saldos só voltam ao início com o script <code>reset</code>.</p>
+<p id="aviso">“Limpar visualização” só apaga o histórico do observer. Relógios e saldos só voltam ao início com o script <code>reset</code>. Clique em 1 evento para ver passado/futuro causal ou em 2 eventos para comparar vetores.</p>
 <section id="disparo" aria-label="Disparo de transferências">
   <div class="grupo">
     <span class="grupo-titulo">Cenários</span>
@@ -102,10 +132,14 @@
   </label>
   <label>voltar no tempo <input id="rolagem" type="range" min="0" max="1000" value="1000" disabled></label>
   <label><input id="ordem" type="checkbox"> ordenar por Lamport</label>
+  <label>destacar transferência
+    <select id="filtro-transferencia"><option value="">todas</option></select>
+  </label>
   <span id="janela-txt"></span>
   <span class="legenda"><i style="background:var(--interno)"></i>interno<i style="background:var(--envio)"></i>envio<i style="background:var(--recebimento)"></i>recebimento</span>
 </div>
 <div id="diagrama"><svg id="svg" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Diagrama espaço-tempo dos eventos"></svg></div>
+<section id="painel-causal" hidden aria-live="polite"></section>
 <table>
   <thead><tr>
     <th>processo</th><th>tipo</th><th>descrição</th><th>msg_id</th>
@@ -115,14 +149,189 @@
 </table>
 <div id="vazio">Nenhum evento ainda. Dispare uma transferência acima ou pelo script <code>demo</code>.</div>
 <script src="/static/layout.js"></script>
+<script src="/static/causal.js"></script>
 <script src="/static/diagrama.js"></script>
 <script src="/static/gerador.js"></script>
 <script>
+const corpo = document.getElementById("corpo");
+const vazio = document.getElementById("vazio");
+const estado = document.getElementById("estado");
+const painel = document.getElementById("painel-causal");
+const filtroTransferencia = document.getElementById("filtro-transferencia");
+const vistos = new Set();
+
+const vet = v => "[" + v.join(",") + "]";
+const h = (tag, props = {}, ...filhos) => {
+  const n = document.createElement(tag);
+  for (const [k, v] of Object.entries(props)) {
+    if (k === "className") n.className = v;
+    else if (k === "onclick") n.onclick = v;
+    else n.setAttribute(k, v);
+  }
+  for (const f of filhos) if (f !== null && f !== undefined) n.append(f);
+  return n;
+};
+const chip = (cor, texto) => {
+  const i = h("i");
+  i.style.background = cor;
+  return h("span", { className: "chip" }, i, texto);
+};
+
+let ultimasTransferencias = null;
+let tabelaDestacada = false;
+let assinaturaPainel = "";
+let contadoresPainel = null;
+
+function atualizarFiltroOpcoes(transferencias, selecionada) {
+  const chaveLista = transferencias.join("\0");
+  if (chaveLista !== ultimasTransferencias) {
+    ultimasTransferencias = chaveLista;
+    const opcoes = [h("option", { value: "" }, "todas")];
+    for (const id of transferencias) opcoes.push(h("option", { value: id }, id));
+    filtroTransferencia.replaceChildren(...opcoes);
+  }
+  const desejada = selecionada && transferencias.includes(selecionada) ? selecionada : "";
+  if (filtroTransferencia.value !== desejada) {
+    filtroTransferencia.value = desejada;
+  }
+}
+
+function sincronizarTabela(destaque) {
+  if (!destaque.ativo && !tabelaDestacada) return;
+  for (const tr of corpo.children) {
+    const k = tr.dataset.chave;
+    const base = tr.dataset.tipo;
+    const papel = destaque.papeis.get(k);
+    const esmaecido = destaque.esmaecidos.has(k);
+    const classe = base + (papel ? ` papel-${papel}` : "") + (esmaecido ? " esmaecido" : "");
+    if (tr.className !== classe) tr.className = classe;
+  }
+  tabelaDestacada = destaque.ativo;
+}
+
+function renderizarPainel(destaque) {
+  if (!destaque.alvo && !destaque.comparacao) {
+    if (!painel.hidden) {
+      painel.hidden = true;
+      painel.replaceChildren();
+    }
+    assinaturaPainel = "";
+    contadoresPainel = null;
+    return;
+  }
+  painel.hidden = false;
+  if (destaque.alvo) {
+    const a = destaque.alvo;
+    const c = destaque.contagens;
+    const assinatura = "1:" + Causal.chave(a);
+    if (assinaturaPainel === assinatura && contadoresPainel) {
+      contadoresPainel.passado.textContent = `passado causal: ${c.passado}`;
+      contadoresPainel.futuro.textContent = `futuro causal: ${c.futuro}`;
+      contadoresPainel.concorrente.textContent = `concorrentes (esmaecidos): ${c.concorrente}`;
+      return;
+    }
+    assinaturaPainel = assinatura;
+    const acoes = h("div", { className: "painel-acoes" });
+    if (a.transferencia_id) {
+      acoes.append(h("button", {
+        type: "button",
+        onclick: () => Diagrama.filtrarTransferencia(a.transferencia_id, { limparSelecao: true }),
+      }, `destacar transferência ${a.transferencia_id}`));
+    }
+    acoes.append(h("button", { type: "button", onclick: () => Diagrama.limparSelecao() }, "limpar seleção"));
+    const topo = h("div", { className: "painel-topo" },
+      h("div", {},
+        chip("var(--selecionado)", `${a.evento_id} (${a.tipo})`),
+        ` — ${a.descricao} · `,
+        h("span", { className: "mono" }, `L=${a.lamport_depois} V=${vet(a.vetor_depois)}`),
+      ),
+      acoes,
+    );
+    const txtPassado = h("span", {}, `passado causal: ${c.passado}`);
+    const txtFuturo = h("span", {}, `futuro causal: ${c.futuro}`);
+    const txtConcorrente = h("span", {}, `concorrentes (esmaecidos): ${c.concorrente}`);
+    contadoresPainel = { passado: txtPassado, futuro: txtFuturo, concorrente: txtConcorrente };
+    const resumo = h("div", { className: "painel-resumo" },
+      chip("var(--passado)", txtPassado),
+      chip("var(--futuro)", txtFuturo),
+      txtConcorrente,
+      h("span", { className: "comp-nota" }, "Clique em outro evento para comparar os vetores."),
+    );
+    painel.replaceChildren(topo, resumo);
+    return;
+  }
+
+  const { a, b, relacao, posicoes } = destaque.comparacao;
+  const assinatura = `2:${Causal.chave(a)}|${Causal.chave(b)}`;
+  if (assinaturaPainel === assinatura) return;
+  assinaturaPainel = assinatura;
+  contadoresPainel = null;
+  const titulo = relacao === "→" ? `${a.evento_id} → ${b.evento_id} (precede causalmente)`
+    : relacao === "←" ? `${b.evento_id} → ${a.evento_id} (${a.evento_id} ← ${b.evento_id})`
+    : relacao === "∥" ? `${a.evento_id} ∥ ${b.evento_id} (concorrentes)`
+    : `${a.evento_id} = ${b.evento_id} (vetores iguais)`;
+  const nota = relacao === "→" ? "Todas as posições satisfazem V(A)[i] ≤ V(B)[i] com pelo menos uma desigualdade estrita."
+    : relacao === "←" ? "Todas as posições satisfazem V(B)[i] ≤ V(A)[i] com pelo menos uma desigualdade estrita."
+    : relacao === "∥" ? "Vetores incomparáveis: há posição com V(A)[i] > V(B)[i] e posição com V(A)[j] < V(B)[j]."
+    : "Todas as posições dos vetores são iguais.";
+
+  const acoes = h("div", { className: "painel-acoes" });
+  const ids = [...new Set([a.transferencia_id, b.transferencia_id].filter(Boolean))];
+  for (const id of ids) {
+    acoes.append(h("button", {
+      type: "button",
+      onclick: () => Diagrama.filtrarTransferencia(id, { limparSelecao: true }),
+    }, `destacar transferência ${id}`));
+  }
+  acoes.append(h("button", { type: "button", onclick: () => Diagrama.limparSelecao() }, "limpar seleção"));
+
+  const topo = h("div", { className: "painel-topo" },
+    h("div", {},
+      h("span", { className: "relacao-titulo mono" }, titulo),
+      " · ",
+      chip("var(--selecionado)", `A: ${a.evento_id} ${vet(a.vetor_depois)}`),
+      " ",
+      chip("var(--selecionado-b)", `B: ${b.evento_id} ${vet(b.vetor_depois)}`),
+    ),
+    acoes,
+  );
+
+  const tabela = h("table", { className: "comp-vetores" },
+    h("thead", {}, h("tr", {},
+      h("th", {}, "processo"),
+      h("th", {}, `V(${a.evento_id})`),
+      h("th", {}, "comp."),
+      h("th", {}, `V(${b.evento_id})`),
+    )),
+    h("tbody", {}, ...posicoes.map(p => h("tr", { className: p.decisiva ? "decisiva" : "" },
+      h("td", {}, p.processo),
+      h("td", { className: "mono" }, String(p.a)),
+      h("td", { className: "mono" }, p.op),
+      h("td", { className: "mono" }, String(p.b)),
+    ))),
+  );
+  painel.replaceChildren(topo, tabela, h("p", { className: "comp-nota" }, nota));
+}
+
 Diagrama.init({
   svg: document.getElementById("svg"), caixa: document.getElementById("diagrama"),
   pausa: document.getElementById("pausa"), janela: document.getElementById("janela"),
   rolagem: document.getElementById("rolagem"), ordem: document.getElementById("ordem"),
   estado: document.getElementById("janela-txt"),
+  onMudanca: (destaque, transferencias, transferenciaAtiva) => {
+    atualizarFiltroOpcoes(transferencias, transferenciaAtiva);
+    sincronizarTabela(destaque);
+    renderizarPainel(destaque);
+  },
+});
+
+filtroTransferencia.onchange = () => {
+  Diagrama.filtrarTransferencia(filtroTransferencia.value || null);
+};
+
+corpo.addEventListener("click", ev => {
+  const tr = ev.target.closest("tr[data-chave]");
+  if (tr) Diagrama.selecionar(tr.dataset.chave);
 });
 // mesma origem: o observer repassa ao serviço transferencias (funciona aberto de qualquer máquina)
 const TRANSFERENCIAS_URL = "/transferencias";
@@ -136,12 +345,8 @@ const CENARIOS = {
   ],
 };
 
-const corpo = document.getElementById("corpo");
-const vazio = document.getElementById("vazio");
-const estado = document.getElementById("estado");
 const feedbackOk = document.getElementById("feedback-ok");
 const feedbackErro = document.getElementById("feedback-erro");
-const vistos = new Set();
 
 function mostrarFeedback(texto, tipo) {
   if (tipo === "erro") {
@@ -189,13 +394,14 @@ async function enviarTransferencia(dados) {
   return json;
 }
 
-const vet = v => "[" + v.join(",") + "]";
-
 function adicionar(e) {
-  if (vistos.has(e.evento_id + "|" + e.ts_fisico)) return;
-  vistos.add(e.evento_id + "|" + e.ts_fisico);
+  const k = Causal.chave(e);
+  if (vistos.has(k)) return;
+  vistos.add(k);
   const tr = document.createElement("tr");
   tr.className = e.tipo;
+  tr.dataset.chave = k;
+  tr.dataset.tipo = e.tipo;
   const celulas = [
     [e.processo], [e.tipo, "tipo"], [e.descricao], [e.msg_id ?? "—", "mono"],
     [`${e.lamport_antes}→${e.lamport_depois}`, "mono"],
