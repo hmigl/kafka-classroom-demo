@@ -279,7 +279,17 @@ antifraude     ───────────────────▼─�
 contas         ────────────────────────────────▼──────────────●(L=3 [2,0,1])──●(L=4 [2,0,2])──●(L=5 [2,0,3])───────────▼──●(L=10 [6,3,4])──●(L=11 [6,3,5])
 ```
 
-*(Para incluir um print real do navegador na entrega final, salve a captura em `docs/dashboard.png` e referencie-a aqui.)*
+#### Gráfico de Lamport (diagrama espaço-tempo)
+
+![Gráfico de Lamport no dashboard](docs/imagens/grafico-lamport.png)
+
+> *Salve o print do diagrama espaço-tempo (com a opção **ordenar por Lamport** ativa) em `docs/imagens/grafico-lamport.png`.*
+
+#### Tabela de passo a passo da execução
+
+![Tabela de passo a passo da execução no dashboard](docs/imagens/tabela-execucao.png)
+
+> *Salve o print da tabela de eventos ao vivo mostrando o passo a passo da execução em `docs/imagens/tabela-execucao.png`.*
 
 ---
 
