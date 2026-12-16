@@ -279,17 +279,23 @@ antifraude     ───────────────────▼─�
 contas         ────────────────────────────────▼──────────────●(L=3 [2,0,1])──●(L=4 [2,0,2])──●(L=5 [2,0,3])───────────▼──●(L=10 [6,3,4])──●(L=11 [6,3,5])
 ```
 
-#### Gráfico de Lamport (diagrama espaço-tempo)
+#### Diagrama espaço-tempo e evolução dos relógios
 
-![Gráfico de Lamport no dashboard](docs/imagens/grafico-lamport.png)
+![Diagrama espaço-tempo dos relógios lógicos no dashboard](docs/imagens/grafico-relogios.png)
 
-> *Salve o print do diagrama espaço-tempo (com a opção **ordenar por Lamport** ativa) em `docs/imagens/grafico-lamport.png`.*
+O print acima mostra uma transferência completa (`t-c06f`, `A→B 100`) executada ao vivo no dashboard:
+- **Controles no topo:** botões dos 4 cenários, formulário livre *Nova transferência* (com confirmação em verde), pausa/rolagem da janela deslizante e o checkbox **ordenar por Lamport**.
+- **Multicast (`→`):** o envio em `transferencias` (`L=20 [14,6,8]`, círculo azul) dispara setas simultâneas para `antifraude` (`L=21 [14,7,8]`) e `contas` (`L=21 [14,6,11]`, círculos verdes).
+- **Concorrência (`∥`):** enquanto `antifraude` analisa o risco (`L=22 [14,8,8]`), `contas` bloqueia o saldo (`L=22 [14,6,12]`) em paralelo — os vetores são incomparáveis (`8 > 6` na posição 1 e `8 < 12` na posição 2).
+- **Convergência e efetivação:** ambas as respostas retornam para `transferencias` (`L=24 [15,9,8]` e `L=25 [16,9,13]`), que decide (`L=26 [17,9,13]`) e envia `Efetivar` (`L=27 [18,9,13]`) para `contas` finalizar o débito e crédito (`L=28 [18,9,14]` → `L=29 [18,9,15]`).
 
 #### Tabela de passo a passo da execução
 
-![Tabela de passo a passo da execução no dashboard](docs/imagens/tabela-execucao.png)
+![Tabela de passo a passo da execução no dashboard](docs/imagens/tabela-runtime.png)
 
-> *Salve o print da tabela de eventos ao vivo mostrando o passo a passo da execução em `docs/imagens/tabela-execucao.png`.*
+A tabela ao vivo detalha cada evento na ordem em que chega ao `observer`, exibindo `processo`, `tipo` (colorido), `descrição`, `msg_id`, transição de `L antes→depois`, `V antes→depois` e `transferência`:
+- **Primeira transferência (`t-c0cb`, estado inicial zerado):** reproduz fielmente a [execução de referência](#execução-de-referência-saída-esperada) do cenário `sucesso`, começando em `[0,0,0]→[1,0,0]` (`T#1`), fazendo o multicast com o mesmo `msg_id` (`60e278`) para `antifraude` e `contas`, recebendo primeiro `ReservaConcluida` (`[2,0,0]→[3,0,3]`) e depois `AnaliseConcluida` (`[3,0,3]→[4,3,3]`), até a efetivação final em `contas` (`L: 10→11`, `V: [6,3,4]→[6,3,5]`).
+- **Segunda transferência (`t-b9f1`):** mostra a continuidade dos relógios em memória entre transferências consecutivas (sem reset), partindo do estado acumulado (`L: 9→10`, `V: [6,3,3]→[7,3,3]`).
 
 ---
 
