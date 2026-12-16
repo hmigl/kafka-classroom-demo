@@ -1,15 +1,41 @@
 """O observador não participa do algoritmo: não tem relógio nem posição no vetor (ADR 0004)."""
+import http.client
 import json
+import os
 import queue
 import threading
+import urllib.error
+import urllib.request
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-from fastapi import FastAPI
-from fastapi.responses import FileResponse, StreamingResponse
+from fastapi import FastAPI, Request
+from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
+from starlette.concurrency import run_in_threadpool
 
 ESTATICO = Path(__file__).parent / "static"
+TRANSFERENCIAS_URL = os.getenv("TRANSFERENCIAS_URL", "http://transferencias:8000/transferencias")
+GERADOR_URL = os.getenv("GERADOR_URL", "http://transferencias:8000/gerador")
+FALHAS_DO_SERVICO = (OSError, http.client.HTTPException, ValueError)
+
+
+def _requisitar(url: str, metodo: str, corpo: bytes | None) -> tuple[int, bytes]:
+    req = urllib.request.Request(url, data=corpo, method=metodo, headers={"Content-Type": "application/json"})
+    try:
+        with urllib.request.urlopen(req, timeout=5) as resp:
+            return resp.status, resp.read()
+    except urllib.error.HTTPError as erro:
+        return erro.code, erro.read()
+
+
+def encaminhar_http(corpo: bytes) -> tuple[int, bytes]:
+    """Repassa o POST ao serviço transferencias e devolve (status, corpo), inclusive em 4xx/5xx."""
+    return _requisitar(TRANSFERENCIAS_URL, "POST", corpo)
+
+
+def encaminhar_gerador_http(metodo: str, corpo: bytes | None) -> tuple[int, bytes]:
+    return _requisitar(GERADOR_URL, metodo, corpo)
 
 
 def _sse(evento: str | None, dados) -> str:
@@ -17,8 +43,13 @@ def _sse(evento: str | None, dados) -> str:
     return f"{cabecalho}data: {json.dumps(dados, ensure_ascii=False)}\n\n"
 
 
-def criar_app(store, consumir=None) -> FastAPI:
-    """`consumir(store, parar)` (opcional) alimenta o store a partir do Kafka em uma thread."""
+def criar_app(store, consumir=None, encaminhar=encaminhar_http,
+              encaminhar_gerador=encaminhar_gerador_http) -> FastAPI:
+    """`consumir(store, parar)` (opcional) alimenta o store a partir do Kafka em uma thread.
+
+    `encaminhar(corpo)` repassa os disparos do dashboard ao serviço transferencias: assim a
+    página só fala com a própria origem e funciona aberta de qualquer máquina, sem CORS.
+    """
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
@@ -64,6 +95,25 @@ def criar_app(store, consumir=None) -> FastAPI:
     def limpar():
         store.limpar()
         return {"status": "limpo"}
+
+    def _repassar(chamada, *args):
+        try:
+            status, resposta = chamada(*args)
+        except FALHAS_DO_SERVICO as erro:
+            return JSONResponse({"detail": f"serviço transferencias indisponível ({erro})"}, status_code=502)
+        return Response(resposta, status_code=status, media_type="application/json")
+
+    @app.post("/transferencias")
+    async def transferencias(request: Request):
+        return await run_in_threadpool(_repassar, encaminhar, await request.body())
+
+    @app.get("/gerador")
+    def estado_gerador():
+        return _repassar(encaminhar_gerador, "GET", None)
+
+    @app.post("/gerador")
+    async def configurar_gerador(request: Request):
+        return await run_in_threadpool(_repassar, encaminhar_gerador, "POST", await request.body())
 
     @app.get("/")
     def dashboard():

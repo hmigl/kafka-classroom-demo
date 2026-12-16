@@ -1,3 +1,4 @@
 pytest
 fastapi
 httpx
+kafka-python-ng==2.2.3
